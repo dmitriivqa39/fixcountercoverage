@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CssHitsCounter lab — frames and per-frame counting</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/lab.css?v=6">
+<link rel="stylesheet" href="assets/lab.css?v=11">
 </head>
 <body data-lab-page="frames">
 
@@ -139,7 +139,7 @@
 
 </div>
 
-<script src="assets/lab.js?v=6"></script>
+<script src="assets/lab.js?v=11"></script>
 <script>
 (function () {
   'use strict';
@@ -226,7 +226,7 @@
   }
 
   function inlineFrameHtml() {
-    var cssHref = new URL('assets/lab.css?v=6', location.href).href;
+    var cssHref = new URL('assets/lab.css?v=11', location.href).href;
     return '<!doctype html><html><head><meta charset="utf-8">' +
       '<link rel="stylesheet" href="' + cssHref + '"></head><body>' +
       '<div class="csshc-canary-raw" aria-hidden="true"></div>' +
@@ -455,8 +455,15 @@
 
     {
       id: 'F04', kind: 'observation', title: 'Frame-targeted hit attribution',
-      expect: 'The child frame can show a marker, but the rule attribution needs the Filtering Log frame column.',
-      needsRule: ['.csshc-framehit'], needsLog: true, windowMs: 1000, phaseA: 'none',
+      expect: 'The child-frame marker decodes to the frame-hit rule and is attributed to the child frame URL.',
+      needsRule: ['.csshc-framehit'], windowMs: 1000, phaseA: 'none',
+      expectedHit: {
+        rule: ['##.csshc-framehit'],
+        element: 'div.csshc-framehit',
+        count: 1,
+        frame: 'run=f04-',
+        note: 'the hit is attributed to the child frame URL'
+      },
       build: function () { return null; },
       run: async function (ctx, result) {
         var runId = frameRunId('f04');
@@ -473,6 +480,7 @@
             hit.className = 'csshc-framehit';
             hit.textContent = 'frame hit';
             doc.body.appendChild(hit);
+            result._probeElement = hit;
             if (childDetected) { csshc.noteDetected('frame F04'); }
             await ctx.wait(900);
             try {
@@ -480,12 +488,12 @@
             } catch (err) { marker = ''; }
           }
           result.phaseB.status = 'done';
-          result.phaseB.snapshot = { marker: marker, childDetected: childDetected };
+          result.phaseB.snapshot = { marker: marker, childDetected: childDetected, frameUrl: entry.iframe.src };
           result.phaseB.external = 0;
           result.phaseB.windowMs = 900;
           result.phaseB.elapsedMs = 900;
           result.phaseB.controlExternal = 0;
-          result.child = { detected: childDetected };
+          result.child = { detected: childDetected, frameUrl: entry.iframe.src };
         } catch (err) {
           result.phaseB.status = 'error';
           result.phaseB.snapshot = { error: String(err && err.message || err) };
@@ -496,14 +504,27 @@
       },
       verdict: function (fx, ctx) {
         var s = fx.phaseB.snapshot || {};
-        var evidence = 'F04 childCanary=' + (s.childDetected ? 1 : 0) + ' marker="' + (s.marker || '') + '"';
+        var frameUrl = s.frameUrl || '';
+        var gate = ctx.probeOutcome('F04', s.marker, fx._probeElement,
+          ctx.def.expectedHit.element, ctx.def.expectedHit.rule, 'model:1',
+          'frame=' + (frameUrl || '—'));
+        var evidence = gate.evidence;
         if (!s.childDetected) {
           return { verdict: 'NOT DETECTED', evidence, note: 'The child frame canary was not detected.' };
         }
-        if (s.marker) {
-          return { verdict: 'NEEDS-FILTERING-LOG', evidence, note: 'The frame element carries a marker; which frame/rule was credited requires the Filtering Log frame column.' };
+        if (gate.count > 1) { return ctx.ruleResult('F04', gate, ctx, 'ambiguous'); }
+        if (!gate.hit.decoded.value) {
+          if (gate.count === 1 && gate.expected) { return ctx.noMarkerFailure('F04', gate, ctx); }
+          return { verdict: 'NEEDS-RULE', evidence, note: 'The child canary detected but the frame-hit marker is empty; add HOST##.csshc-framehit and reload.' };
         }
-        return { verdict: 'NEEDS-RULE', evidence, note: 'The child canary detected but the frame-hit marker is empty; add HOST##.csshc-framehit and reload.' };
+        if (!gate.hit.ok) { return ctx.markerFailure('F04', gate, ctx, 'filter id 0 and a decodable marker on the child-frame element'); }
+        if (gate.count === 0) { return ctx.ruleResult('F04', gate, ctx, 'none'); }
+        if (!gate.expected) { return ctx.ruleResult('F04', gate, ctx, 'wrong'); }
+        if (!gate.elementCheck.ok) { return ctx.elementFailure('F04', gate, ctx); }
+        return {
+          verdict: 'PASS', attribution: 'child-frame marker + unique rule + open tag', evidence,
+          note: 'The child-frame marker is a user-filter hit, exactly one page rule matches the element, and the hit is attributed to the child frame URL ' + (frameUrl || '(unknown)') + '.'
+        };
       }
     },
 

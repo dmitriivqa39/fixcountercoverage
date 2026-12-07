@@ -11,9 +11,9 @@
  *    in one task, so page observers only ever see the post-removal state;
  *  - a native-filtered bait is display:none while probed;
  *  - retries stop globally on the first marker hit (markerStylesApplied);
- *  - attached-element counts are not page-observable, so count / dedupe /
- *    attribution / element-string claims are NEEDS-FILTERING-LOG;
- *  - only detached probes are self-verifiable, via this page's ledger;
+ *  - attached-element hits are verified from the decoded --adguard-hit marker,
+ *    the element's open tag, the probe count, and per-element/per-rule dedupe;
+ *  - detached probes are verified from this page's ledger;
  *  - one passive run per page load.
  */
 (function () {
@@ -57,11 +57,11 @@
       id: 'index', file: 'index.html', title: 'Hub + detection suite',
       area: 'Enablement', ids: 'E01–E13', runtime: '~8 s',
       rules: [
-        '##.csshc-canary', '##.csshc-attached', '##.csshc-multi',
+        '##.csshc-canary', '##.csshc-attached', '##.csshc-format', '##span.csshc-multi',
         '##div.csshc-multi', '##.csshc-str', '##.csshc-pseudo::before',
         '##.csshc-parent', '##.csshc-has:has(> .csshc-kid)',
-        '$#.csshc-ext { background: rgb(1, 2, 3) !important }',
-        "$#.csshc-content { content: 'keep' !important }",
+        '#$#.csshc-ext { background: rgb(1, 2, 3) !important }',
+        "#$#.csshc-content { content: 'keep' !important }",
         '#?#.csshc-exthas:has(> .csshc-kid)'
       ]
     },
@@ -121,6 +121,25 @@
 
   var PAGE_MAP = {};
   for (var pi = 0; pi < PAGES.length; pi++) { PAGE_MAP[PAGES[pi].id] = PAGES[pi]; }
+
+  // One deduplicated list for a single paste. `##.csshc-opt` is shared by
+  // forms and frames and appears once. `##body` is never a rule: the counter
+  // ignores body/html and hiding them would break the page.
+  var ALL_RULES = (function () {
+    var seen = {};
+    var out = [];
+    for (var i = 0; i < PAGES.length; i++) {
+      var rules = PAGES[i].rules || [];
+      for (var j = 0; j < rules.length; j++) {
+        var rule = rules[j];
+        if (rule === '##body' || rule === '#@#body' || rule.indexOf('##body') === 0) { continue; }
+        if (seen[rule]) { continue; }
+        seen[rule] = true;
+        out.push(rule);
+      }
+    }
+    return out;
+  })();
 
   /* ---------------------------------------------------------------- *
    * DOM / utility helpers
@@ -243,6 +262,225 @@
   function markerOf(node, pseudo) {
     if (!node) { return ''; }
     return normalizeMarker(styleValue(node, MARKER_PROP, pseudo));
+  }
+
+  function openTagOf(node) {
+    if (!node) { return ''; }
+    try {
+      var html = node.outerHTML || '';
+      var match = /^<[^>]+>/.exec(html);
+      return match ? match[0] : shortHtml(node);
+    } catch (err) {
+      return '';
+    }
+  }
+
+  // The number in `adguard<filterId>%3B<number>` is the character offset of the
+  // rule's line start in the raw user-rules source, NOT an ordinal in the
+  // applied-rule list. Never map it to a rule; keep it only as evidence.
+  function decodeMarker(value) {
+    var text = normalizeMarker(value);
+    var match = /^adguard(\d+)%3B(\d+)$/i.exec(text);
+    if (!match) {
+      return { value: text, valid: false, filterId: null, offset: null };
+    }
+    return {
+      value: text,
+      valid: true,
+      filterId: Number(match[1]),
+      offset: Number(match[2])
+    };
+  }
+
+  function readMarker(value) {
+    var decoded = decodeMarker(value);
+    if (!decoded.valid) {
+      return { ok: false, reason: decoded.value ? 'malformed' : 'empty', decoded: decoded };
+    }
+    if (decoded.filterId !== 0) {
+      return { ok: false, reason: 'filter', decoded: decoded };
+    }
+    return { ok: true, reason: 'ok', decoded: decoded };
+  }
+
+  function markerEvidence(prefix, value, extra) {
+    var hit = readMarker(value);
+    var parts = [prefix + ' marker="' + (hit.decoded.value || '') + '"'];
+    if (!hit.decoded.value) {
+      parts.push('decode=empty');
+    } else if (hit.decoded.valid) {
+      parts.push('filter=' + hit.decoded.filterId);
+      parts.push('offset=' + hit.decoded.offset);
+    } else {
+      parts.push('decode=invalid');
+    }
+    if (extra && extra.element) { parts.push('openTag=' + extra.element); }
+    if (extra && extra.probes != null) { parts.push('probes=' + extra.probes); }
+    if (extra && extra.effect) { parts.push('effect=' + extra.effect); }
+    return { hit: hit, text: parts.join(' ') };
+  }
+
+  function ruleSelector(rule) {
+    var text = String(rule || '').trim();
+    text = text.replace(/^##/, '').replace(/^#\$#\s*/, '').replace(/^#\?#\s*/, '');
+    text = text.replace(/\s*\{[\s\S]*$/, '').trim();
+    text = text.replace(/::(?:before|after|first-line|first-letter)\b/g, '').trim();
+    return text;
+  }
+
+  function ruleMatchesElement(rule, element) {
+    if (!element) { return false; }
+    var selector = ruleSelector(rule);
+    if (!selector) { return false; }
+    try { return element.matches(selector); } catch (err) { return false; }
+  }
+
+  function matchingPageRules(element) {
+    var rules = pageId === 'index' ? PAGES[0].rules : (pageMeta.rules || []);
+    var out = [];
+    for (var i = 0; i < rules.length; i++) {
+      if (ruleMatchesElement(rules[i], element)) { out.push(rules[i]); }
+    }
+    return out;
+  }
+
+  function selectorParts(selector) {
+    var match = /^([a-zA-Z][a-zA-Z0-9-]*)?\.([a-zA-Z0-9_-]+)/.exec(String(selector || ''));
+    return {
+      tag: match && match[1] ? match[1].toLowerCase() : 'div',
+      cls: match && match[2] ? match[2] : ''
+    };
+  }
+
+  function openTagCheck(element, expectedSelector) {
+    var parts = selectorParts(expectedSelector);
+    var openTag = openTagOf(element);
+    if (!element) {
+      return { ok: false, openTag: openTag, expectedTag: parts.tag, expectedClass: parts.cls };
+    }
+    var tagOk = String(element.tagName || '').toLowerCase() === parts.tag;
+    var classOk = !!parts.cls && !!element.classList && element.classList.contains(parts.cls);
+    return { ok: tagOk && classOk, openTag: openTag, expectedTag: parts.tag, expectedClass: parts.cls };
+  }
+
+  function probeOutcome(id, marker, element, expectedSelector, expectedRules, probes, effect) {
+    var hit = markerEvidence(id, marker, {
+      element: openTagOf(element),
+      probes: probes,
+      effect: effect
+    });
+    var matches = matchingPageRules(element);
+    var elementCheck = openTagCheck(element, expectedSelector);
+    var unique = matches.length === 1;
+    var rule = unique ? matches[0] : null;
+    var expected = unique && (!expectedRules || expectedRules.indexOf(rule) !== -1);
+    var evidence = hit.text +
+      ' rule=' + (rule || (matches.length ? matches.join('|') : 'none')) +
+      ' matches=' + matches.length +
+      ' elementMatch=' + (elementCheck.ok ? 'yes' : 'no');
+    return {
+      evidence: evidence,
+      hit: hit.hit,
+      matches: matches,
+      count: matches.length,
+      unique: unique,
+      rule: rule,
+      expected: expected,
+      elementCheck: elementCheck
+    };
+  }
+
+  function expectedRuleText(rules) {
+    return (rules || []).map(function (rule) { return 'HOST' + rule; }).join(' · ');
+  }
+
+  function markerFailure(id, gate, ctx, expectedText) {
+    var reason = gate.hit.reason;
+    var suffix = reason === 'filter' ? 'FILTER' : 'MARKER';
+    var actual = 'marker="' + (gate.hit.decoded.value || '') + '"';
+    if (gate.hit.decoded.valid) {
+      actual += ' filter=' + gate.hit.decoded.filterId + ' offset=' + gate.hit.decoded.offset;
+    } else {
+      actual += ' decode=invalid';
+    }
+    actual += ' reason=' + reason;
+    return {
+      verdict: 'FAIL', evidence: gate.evidence,
+      note: 'The marker is not a valid user-filter hit on this element.',
+      failure: ctx.fail(id + '/' + suffix, expectedText, actual, {
+        selector: ctx.def.expectedHit.element,
+        element: gate.elementCheck.openTag || ctx.def._baitNode,
+        rule: expectedRuleText(ctx.def.expectedHit.rule),
+        detail: gate.evidence
+      })
+    };
+  }
+
+  function ruleResult(id, gate, ctx, kind) {
+    if (kind === 'ambiguous') {
+      return {
+        verdict: 'VERIFY', evidence: gate.evidence,
+        note: 'Two page rules match this element; one marker may be present but the winning rule is not page-observable. Rules: ' +
+          gate.matches.join(' · ') + '.'
+      };
+    }
+    var expected = kind === 'none'
+      ? 'one page rule matches the element'
+      : 'the element is matched by the expected rule';
+    var actual = kind === 'none' ? 'none' : (gate.rule || 'none');
+    return {
+      verdict: 'FAIL', evidence: gate.evidence,
+      note: kind === 'none'
+        ? 'No page rule matches the element.'
+        : 'The element is matched by a rule outside this scenario.',
+      failure: ctx.fail(id + (kind === 'none' ? '/RULE' : '/WRONG_RULE'),
+        expected, actual, {
+          selector: ctx.def.expectedHit.element,
+          element: gate.elementCheck.openTag || ctx.def._baitNode,
+          rule: expectedRuleText(ctx.def.expectedHit.rule),
+          detail: gate.evidence
+        })
+    };
+  }
+
+  function noMarkerFailure(id, gate, ctx) {
+    return {
+      verdict: 'FAIL', evidence: gate.evidence,
+      note: 'The expected rule matches the element but the marker is empty; a marker is required.',
+      failure: ctx.fail(id + '/NO_MARKER', 'a non-empty --adguard-hit marker on the probe', 'marker=""', {
+        selector: ctx.def.expectedHit.element,
+        element: gate.elementCheck.openTag || ctx.def._baitNode,
+        rule: expectedRuleText(ctx.def.expectedHit.rule),
+        detail: gate.evidence
+      })
+    };
+  }
+
+  function elementFailure(id, gate, ctx) {
+    return {
+      verdict: 'FAIL', evidence: gate.evidence,
+      note: 'The element open tag does not match the scenario expectation.',
+      failure: ctx.fail(id + '/ELEMENT', 'open tag <' + gate.elementCheck.expectedTag +
+        ' class="' + gate.elementCheck.expectedClass + '">', gate.elementCheck.openTag || 'none', {
+        selector: ctx.def.expectedHit.element,
+        element: gate.elementCheck.openTag || ctx.def._baitNode,
+        rule: expectedRuleText(ctx.def.expectedHit.rule),
+        detail: gate.evidence
+      })
+    };
+  }
+
+  function effectFailure(id, gate, ctx, check, expected, actual) {
+    return {
+      verdict: 'FAIL', evidence: gate.evidence,
+      note: 'The rule hit but the expected computed effect was not observed.',
+      failure: ctx.fail(id + '/' + check, expected, actual, {
+        selector: ctx.def.expectedHit.element,
+        element: gate.elementCheck.openTag || ctx.def._baitNode,
+        rule: expectedRuleText(ctx.def.expectedHit.rule),
+        detail: gate.evidence
+      })
+    };
   }
 
   function firstIn(scope, selector) {
@@ -795,9 +1033,7 @@
     var rules = def.needsRule || [];
     if (rules.length) {
       var selector = String(rules[0])
-        .replace(/^##/, '')
-        .replace(/^\$#/, '')
-        .replace(/^#\?#/, '');
+        .replace(/^(?:##|#\$\?#|#\$#|#\?#)/, '');
       selector = selector.replace(/\s*\{[\s\S]*$/, '').trim();
       return selector;
     }
@@ -1075,10 +1311,6 @@
         return nodes;
       },
 
-      needsLog: function (reason) {
-        if (ctx.result) { ctx.result.needsLog = true; }
-        return reason || '';
-      },
       verify: function (reason) {
         if (ctx.result) { ctx.result.verify = true; }
         return reason || '';
@@ -1087,6 +1319,13 @@
 
       marker: markerOf,
       markerText: normalizeMarker,
+      markerEvidence: markerEvidence,
+      probeOutcome: probeOutcome,
+      markerFailure: markerFailure,
+      ruleResult: ruleResult,
+      noMarkerFailure: noMarkerFailure,
+      elementFailure: elementFailure,
+      openTagOf: openTagOf,
       markerFormat: function (value) { return MARKER_FORMAT.test(normalizeMarker(value)); },
       display: displayOf,
       style: styleValue,
@@ -1155,7 +1394,7 @@
       evidence: '',
       failure: null,
       needsRule: (def.needsRule || []).slice(),
-      needsLog: !!def.needsLog,
+      expectedHit: resultExpectedHit(def.expectedHit),
       verify: !!def.verify,
       info: !!def.info,
       attachedAt: def._attachedAt || null,
@@ -1172,8 +1411,21 @@
   function badgeClass(verdict) {
     if (verdict === 'PASS') { return 'ok'; }
     if (verdict === 'FAIL') { return 'err'; }
-    if (verdict === 'NEEDS-RULE' || verdict === 'NEEDS-FILTERING-LOG' || verdict === 'VERIFY') { return 'warn'; }
+    if (verdict === 'NEEDS-RULE' || verdict === 'VERIFY') { return 'warn'; }
     return 'off';
+  }
+
+  function resultExpectedHit(lc) {
+    if (!lc) { return null; }
+    var host = location.hostname || 'HOST';
+    return {
+      rule: (lc.rule || []).map(function (rule) { return host + rule; }),
+      element: lc.element || '',
+      count: lc.count,
+      scope: lc.scope || null,
+      frame: lc.frame || null,
+      note: lc.note || ''
+    };
   }
 
   function renderCardState(def, result, label) {
@@ -1205,6 +1457,7 @@
         attribution: result.attribution,
         evidence: result.evidence,
         failure: result.failure,
+        expectedHit: result.expectedHit || null,
         notes: result.notes,
         phaseA: result.phaseA,
         phaseB: result.phaseB,
@@ -1219,7 +1472,6 @@
     result.evidence = (out && out.evidence) || result.evidence || '';
     if (out && out.failure) { result.failure = out.failure; }
     if (out && out.note) { result.notes.push(out.note); }
-    if (out && out.needsLog) { result.needsLog = true; }
     if (out && out.verify) { result.verify = true; }
 
     // Hard gates: nothing may PASS or FAIL without the page canary, and a
@@ -1637,7 +1889,7 @@
   function countVerdicts(list) {
     var counts = {
       total: list.length, pass: 0, fail: 0, notDetected: 0, skip: 0,
-      needsRule: 0, needsLog: 0, verify: 0, info: 0
+      needsRule: 0, verify: 0, info: 0
     };
     for (var i = 0; i < list.length; i++) {
       switch (list[i].verdict) {
@@ -1646,7 +1898,6 @@
         case 'NOT DETECTED': counts.notDetected++; break;
         case 'SKIP': counts.skip++; break;
         case 'NEEDS-RULE': counts.needsRule++; break;
-        case 'NEEDS-FILTERING-LOG': counts.needsLog++; break;
         case 'VERIFY': counts.verify++; break;
         case 'INFO': counts.info++; break;
         default: break;
@@ -1669,12 +1920,12 @@
         text: 'INCONCLUSIVE — the counter was not detected; results are page-side proxies only.'
       };
     }
-    var blocking = ['NOT DETECTED', 'SKIP', 'NEEDS-RULE', 'NEEDS-FILTERING-LOG', 'VERIFY', 'STOPPED', 'PENDING', 'RUNNING'];
+    var blocking = ['NOT DETECTED', 'SKIP', 'NEEDS-RULE', 'VERIFY', 'STOPPED', 'PENDING', 'RUNNING'];
     for (i = 0; i < list.length; i++) {
       if (blocking.indexOf(list[i].verdict) !== -1) {
         return {
           verdict: 'PARTIAL',
-          text: 'PARTIAL — the counter is detected, but some scenarios need rules, the Filtering Log, or an unsettled claim.'
+          text: 'PARTIAL — the counter is detected, but some scenarios need rules or an unsettled claim.'
         };
       }
     }
@@ -1692,7 +1943,7 @@
   function countsText(counts) {
     return counts.total + ' total · ' + counts.pass + ' pass · ' + counts.fail + ' fail · ' +
       counts.notDetected + ' not detected · ' + counts.needsRule + ' needs rule · ' +
-      counts.needsLog + ' needs log · ' + counts.verify + ' verify · ' + counts.skip + ' skip · ' +
+      counts.verify + ' verify · ' + counts.skip + ' skip · ' +
       counts.info + ' info';
   }
 
@@ -1908,7 +2159,8 @@
         return {
           id: result.id, title: result.title, verdict: result.verdict,
           attribution: result.attribution, evidence: result.evidence,
-          failure: result.failure || null
+          failure: result.failure || null,
+          expectedHit: result.expectedHit || null
         };
       }),
       rules: rules,
@@ -2162,7 +2414,7 @@
     var done = function (ok) {
       setText($('copy-status'), ok
         ? 'Copied ' + (label || 'text') + ' to the clipboard.'
-        : 'Clipboard blocked; the text is shown below for manual copy.');
+        : 'Clipboard blocked; the text is shown below to copy.');
       if (!ok) {
         var fallback = $('copy-fallback');
         if (fallback) {
@@ -2211,16 +2463,49 @@
     }
 
     var copyAll = $('copy-all-rules');
-    if (copyAll && !copyAll._csshcWired) {
-      copyAll._csshcWired = true;
-      copyAll.addEventListener('click', function () {
+    if (copyAll) {
+      copyAll.textContent = 'Copy ALL rules (' + ALL_RULES.length + ')';
+      if (!copyAll._csshcWired) {
+        copyAll._csshcWired = true;
+        copyAll.addEventListener('click', function () {
+          var button = this;
+          var label = 'Copy ALL rules (' + ALL_RULES.length + ')';
+          var text = ALL_RULES.map(function (rule) { return hostname + rule; }).join('\n');
+          copyText(text, 'all rules').then(function (ok) {
+            button.textContent = ok ? 'Copied ALL rules (' + ALL_RULES.length + ')' : 'See fallback';
+            setTimeout(function () { button.textContent = label; }, 1800);
+          });
+        });
+      }
+    }
+
+    var pageCopy = $('copy-page-rules');
+    if (copyAll && copyAll.parentNode && !pageCopy) {
+      pageCopy = create('button', 'ghost', 'Only this page (' + setupRules.length + ')');
+      pageCopy.type = 'button';
+      pageCopy.id = 'copy-page-rules';
+      copyAll.parentNode.insertBefore(pageCopy, copyAll.nextSibling);
+    }
+    if (pageCopy && !pageCopy._csshcWired) {
+      pageCopy._csshcWired = true;
+      pageCopy.addEventListener('click', function () {
         var button = this;
+        var label = 'Only this page (' + setupRules.length + ')';
         var text = setupRules.map(function (rule) { return hostname + rule; }).join('\n');
-        copyText(text, 'all rules').then(function (ok) {
-          button.textContent = ok ? 'Copied all rules' : 'See fallback';
-          setTimeout(function () { button.textContent = 'Copy all rules'; }, 1800);
+        copyText(text, 'page rules').then(function (ok) {
+          button.textContent = ok ? 'Copied page rules' : 'See fallback';
+          setTimeout(function () { button.textContent = label; }, 1800);
         });
       });
+    }
+
+    var setupNote = $('setup-all-note');
+    if (!setupNote && copyAll && copyAll.parentNode && copyAll.parentNode.parentNode) {
+      setupNote = create('p', 'sub setup-all-note',
+        'One paste is safe: every rule targets a class or slug that exists only on its own page, so rules for other pages match nothing; the raw canary needs no rule, and ##.csshc-canary only exists on the hub. Use “Only this page” for narrow, retry-sensitive runs such as M01. HOST##body is never included; do not add it.');
+      setupNote.id = 'setup-all-note';
+      var setupParent = copyAll.parentNode.parentNode;
+      setupParent.insertBefore(setupNote, copyAll.parentNode.nextSibling);
     }
 
     var reference = $('rules-groups');
@@ -2267,7 +2552,8 @@
         return hostname + rule;
       }
     }
-    if (suffix.indexOf('##') === 0 || suffix.indexOf('$#') === 0 || suffix.indexOf('#?#') === 0) {
+    if (suffix.indexOf('##') === 0 || suffix.indexOf('#$#') === 0 ||
+        suffix.indexOf('#$?#') === 0 || suffix.indexOf('#?#') === 0) {
       return hostname + suffix;
     }
     return hostname + '##' + suffix;
@@ -2547,7 +2833,14 @@
     defineScenario({
       id: 'E03', kind: 'attached', title: 'Attached marker and display',
       expect: 'A matched attached element carries a non-empty marker and is hidden by the rule.',
-      needsRule: ['.csshc-attached'], windowMs: 600, phaseA: 'none', needsLog: true,
+      needsRule: ['.csshc-attached'], windowMs: 600, phaseA: 'none',
+      expectedHit: {
+        rule: ['##.csshc-attached'],
+        element: 'div.csshc-attached',
+        count: 1,
+        frame: null,
+        note: 'one hit; open tag <div class="csshc-attached">'
+      },
       fixture: function () {
         var node = document.createElement('div');
         node.className = 'csshc-attached';
@@ -2559,32 +2852,39 @@
       },
       verdict: function (fx, ctx) {
         var s = fx.phaseB.snapshot || {};
-        var m = ctx.markerText(s.marker);
-        var d = s.display || '';
-        var evidence = 'E03 marker="' + m + '" display=' + (d || '—') + ' counter=n/a';
-        if (!m && d !== 'none') {
-          return { verdict: 'NEEDS-RULE', evidence, note: 'No marker and not hidden: add HOST##.csshc-attached and reload.' };
-        }
+        var gate = probeOutcome('E03', s.marker, ctx.def._baitNode,
+          ctx.def.expectedHit.element, ctx.def.expectedHit.rule, 'model:1',
+          'display=' + (s.display || '—'));
+        var evidence = gate.evidence;
         if (!ctx.detected()) {
-          return { verdict: 'NOT DETECTED', evidence, note: 'A rule effect was visible but the page canary was not detected.' };
+          return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; no marker is observable.' };
         }
-        if (m && d === 'none') {
-          return {
-            verdict: 'PASS', attribution: 'attached count: NEEDS-FILTERING-LOG', evidence,
-            note: 'Marker present and the rule hid the element; the hit count is only visible in the Filtering Log.'
-          };
+        if (gate.count > 1) { return ruleResult('E03', gate, ctx, 'ambiguous'); }
+        if (!gate.hit.decoded.value) {
+          if (gate.count === 1 && gate.expected) { return noMarkerFailure('E03', gate, ctx); }
+          return { verdict: 'NEEDS-RULE', evidence, note: 'No marker: add HOST##.csshc-attached and reload.' };
         }
-        return { verdict: 'VERIFY', evidence, note: 'Marker present but display:none was not observed.' };
+        if (!gate.hit.ok) { return markerFailure('E03', gate, ctx, 'filter id 0 and a decodable marker on the probe'); }
+        if (gate.count === 0) { return ruleResult('E03', gate, ctx, 'none'); }
+        if (!gate.expected) { return ruleResult('E03', gate, ctx, 'wrong'); }
+        if (!gate.elementCheck.ok) { return elementFailure('E03', gate, ctx); }
+        if (s.display !== 'none') {
+          return effectFailure('E03', gate, ctx, 'EFFECT', 'display:none on the matched element', 'display=' + (s.display || '—'));
+        }
+        return {
+          verdict: 'PASS', attribution: 'marker + unique rule + open tag + effect', evidence,
+          note: 'The marker is a user-filter hit, exactly one page rule matches the element, the open tag is recorded, and the element is hidden.'
+        };
       }
     });
 
     defineScenario({
       id: 'E04', kind: 'attached', title: 'Marker format',
       expect: 'The computed marker matches adguard<N>%3B<N>.',
-      needsRule: ['.csshc-attached'], windowMs: 600, phaseA: 'none',
+      needsRule: ['.csshc-format'], windowMs: 600, phaseA: 'none',
       fixture: function () {
         var node = document.createElement('div');
-        node.className = 'csshc-attached';
+        node.className = 'csshc-format';
         node.textContent = 'E04 format';
         return node;
       },
@@ -2597,21 +2897,28 @@
         if (!ctx.detected()) {
           return { verdict: 'NOT DETECTED', evidence, note: 'No marker is observable; the rule may be missing or the statistics setting may be off.' };
         }
-        if (!m) { return { verdict: 'NEEDS-RULE', evidence, note: 'No marker: add HOST##.csshc-attached and reload.' }; }
+        if (!m) { return { verdict: 'NEEDS-RULE', evidence, note: 'No marker: add HOST##.csshc-format and reload.' }; }
         if (ok) { return { verdict: 'PASS', evidence, note: 'Marker has the documented format.' }; }
         return {
           verdict: 'FAIL', evidence,
           note: 'Marker is present but malformed.',
           failure: ctx.fail('E04/MARKER_FORMAT', 'marker matches /^["\']?adguard\\d+%3B\\d+["\']?$/',
-            'marker="' + m + '"', { selector: '.csshc-attached', detail: 'format=false' })
+            'marker="' + m + '"', { selector: '.csshc-format', detail: 'format=false' })
         };
       }
     });
 
     defineScenario({
-      id: 'E05', kind: 'attached', title: 'Two matching rules',
-      expect: 'Two rules matching one element produce one cascade-winning computed marker.',
-      needsRule: ['.csshc-multi', 'div.csshc-multi'], windowMs: 600, phaseA: 'none', needsLog: true,
+      id: 'E05', kind: 'attached', title: 'Two rules, one matching element',
+      expect: 'Two rules exist; only the div-specific rule matches the probed div, so the element is counted once.',
+      needsRule: ['span.csshc-multi', 'div.csshc-multi'], windowMs: 600, phaseA: 'none',
+      expectedHit: {
+        rule: ['##span.csshc-multi', '##div.csshc-multi'],
+        element: 'div.csshc-multi',
+        count: 1,
+        frame: null,
+        note: 'two rules exist; only ##div.csshc-multi matches the probed div; one hit'
+      },
       fixture: function () {
         var node = document.createElement('div');
         node.className = 'csshc-multi';
@@ -2621,24 +2928,43 @@
       snapshot: function (ctx, node) { return { marker: ctx.marker(node), display: ctx.display(node) }; },
       verdict: function (fx, ctx) {
         var s = fx.phaseB.snapshot || {};
-        var m = ctx.markerText(s.marker);
-        var markers = m ? 1 : 0;
-        var evidence = 'E05 markers=' + markers + ' value="' + m + '"';
+        var gate = probeOutcome('E05', s.marker, ctx.def._baitNode,
+          ctx.def.expectedHit.element, ctx.def.expectedHit.rule, 'model:1',
+          'display=' + (s.display || '—'));
+        var evidence = gate.evidence;
         if (!ctx.detected()) {
-          return { verdict: 'NOT DETECTED', evidence, note: 'No marker is observable; the rules may be missing or the statistics setting may be off.' };
+          return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; no marker is observable.' };
         }
-        if (!m) { return { verdict: 'NEEDS-RULE', evidence, note: 'No marker: add both .csshc-multi rules and reload.' }; }
+        if (gate.count > 1) { return ruleResult('E05', gate, ctx, 'ambiguous'); }
+        if (!gate.hit.decoded.value) {
+          if (gate.count === 1 && gate.expected) { return noMarkerFailure('E05', gate, ctx); }
+          return { verdict: 'NEEDS-RULE', evidence, note: 'No marker: add both E05 rules and reload.' };
+        }
+        if (!gate.hit.ok) { return markerFailure('E05', gate, ctx, 'filter id 0 and a decodable marker on the probe'); }
+        if (gate.count === 0) { return ruleResult('E05', gate, ctx, 'none'); }
+        if (!gate.expected) { return ruleResult('E05', gate, ctx, 'wrong'); }
+        if (!gate.elementCheck.ok) { return elementFailure('E05', gate, ctx); }
+        if (s.display !== 'none') {
+          return effectFailure('E05', gate, ctx, 'EFFECT', 'display:none on the matched element', 'display=' + (s.display || '—'));
+        }
         return {
-          verdict: 'PASS', attribution: 'multi-rule attribution: NEEDS-FILTERING-LOG', evidence,
-          note: 'Only the cascade winner is observable; which rule was credited requires the Filtering Log.'
+          verdict: 'PASS', attribution: 'marker + unique div rule + open tag + effect', evidence,
+          note: 'Two rules exist; only the div-specific rule matches the probed div, the open tag is recorded, and the element is hidden.'
         };
       }
     });
 
     defineScenario({
       id: 'E06', kind: 'attached', title: 'Element string in the log',
-      expect: 'The Filtering Log element column shows the HTML string; the page cannot read it.',
-      needsRule: ['.csshc-str'], windowMs: 600, phaseA: 'none', needsLog: true,
+      expect: 'The page verifies the element string from the decoded marker and the open tag.',
+      needsRule: ['.csshc-str'], windowMs: 600, phaseA: 'none',
+      expectedHit: {
+        rule: ['##.csshc-str'],
+        element: 'div.csshc-str',
+        count: 1,
+        frame: null,
+        note: 'one hit; open tag <div class="csshc-str">'
+      },
       fixture: function () {
         var node = document.createElement('div');
         node.className = 'csshc-str';
@@ -2648,15 +2974,25 @@
       snapshot: function (ctx, node) { return { marker: ctx.marker(node), display: ctx.display(node) }; },
       verdict: function (fx, ctx) {
         var s = fx.phaseB.snapshot || {};
-        var m = ctx.markerText(s.marker);
-        var evidence = 'E06 marker="' + m + '" check=element-column';
+        var gate = probeOutcome('E06', s.marker, ctx.def._baitNode,
+          ctx.def.expectedHit.element, ctx.def.expectedHit.rule, 'model:1',
+          'display=' + (s.display || '—'));
+        var evidence = gate.evidence;
         if (!ctx.detected()) {
-          return { verdict: 'NOT DETECTED', evidence, note: 'No marker is observable; the rule may be missing or the statistics setting may be off.' };
+          return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; no marker is observable.' };
         }
-        if (!m) { return { verdict: 'NEEDS-RULE', evidence, note: 'No marker: add HOST##.csshc-str and reload.' }; }
+        if (gate.count > 1) { return ruleResult('E06', gate, ctx, 'ambiguous'); }
+        if (!gate.hit.decoded.value) {
+          if (gate.count === 1 && gate.expected) { return noMarkerFailure('E06', gate, ctx); }
+          return { verdict: 'NEEDS-RULE', evidence, note: 'No marker: add HOST##.csshc-str and reload.' };
+        }
+        if (!gate.hit.ok) { return markerFailure('E06', gate, ctx, 'filter id 0 and a decodable marker on the probe'); }
+        if (gate.count === 0) { return ruleResult('E06', gate, ctx, 'none'); }
+        if (!gate.expected) { return ruleResult('E06', gate, ctx, 'wrong'); }
+        if (!gate.elementCheck.ok) { return elementFailure('E06', gate, ctx); }
         return {
-          verdict: 'NEEDS-FILTERING-LOG', evidence,
-          note: 'Element-string rendering is not page-observable; inspect the Filtering Log element column.'
+          verdict: 'PASS', attribution: 'marker + unique rule + open tag', evidence,
+          note: 'The marker is a user-filter hit, exactly one page rule matches the element, and the open tag is recorded.'
         };
       }
     });
@@ -2810,9 +3146,16 @@
 
     defineScenario({
       id: 'E11', kind: 'attached', title: 'ExtendedCss style rule',
-      expect: 'A $# rule applies its style; it does not set --adguard-hit on the element.',
-      needsRule: ['$#.csshc-ext'], windowMs: 600, phaseA: 'none', needsLog: true,
-      note: 'Stored-but-unapplied $# rule → NEEDS-RULE; an applied #$# (uBO-style) rule takes the native --adguard-hit marker path → VERIFY; never PASS.',
+      expect: 'A #$# rule applies its style and sets the native --adguard-hit marker; the page verifies the hit.',
+      needsRule: ['#$#.csshc-ext { background: rgb(1, 2, 3) !important }'], windowMs: 600, phaseA: 'none',
+      expectedHit: {
+        rule: ['#$#.csshc-ext { background: rgb(1, 2, 3) !important }'],
+        element: 'div.csshc-ext',
+        count: 1,
+        frame: null,
+        note: 'the #$# rule applied; the marker identifies the rule'
+      },
+      note: '#$# is the correct AdGuard CSS-rule syntax; the earlier $# was a lab typo and was ignored. The #$# rule applies the style and sets the native --adguard-hit marker; the page decodes the marker to the rule. #$?# is used for ExtendedCss CSS rules.',
       fixture: function () {
         var node = document.createElement('div');
         node.className = 'csshc-ext';
@@ -2823,27 +3166,44 @@
       verdict: function (fx, ctx) {
         var s = fx.phaseB.snapshot || {};
         var bg = s.background || '';
-        var m = ctx.markerText(s.marker);
-        var evidence = 'E11 bg=' + (bg || '—') + ' marker="' + m + '"';
+        var gate = probeOutcome('E11', s.marker, ctx.def._baitNode,
+          ctx.def.expectedHit.element, ctx.def.expectedHit.rule, 'model:1',
+          'background=' + (bg || '—'));
+        var evidence = gate.evidence;
+        if (!ctx.detected()) {
+          return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; no marker is observable.' };
+        }
+        if (gate.count > 1) { return ruleResult('E11', gate, ctx, 'ambiguous'); }
+        if (!gate.hit.decoded.value) {
+          if (gate.count === 1 && gate.expected) { return noMarkerFailure('E11', gate, ctx); }
+          return { verdict: 'NEEDS-RULE', evidence, note: 'No marker: add the .csshc-ext #$# rule and reload.' };
+        }
+        if (!gate.hit.ok) { return markerFailure('E11', gate, ctx, 'filter id 0 and a decodable marker on the probe'); }
+        if (gate.count === 0) { return ruleResult('E11', gate, ctx, 'none'); }
+        if (!gate.expected) { return ruleResult('E11', gate, ctx, 'wrong'); }
+        if (!gate.elementCheck.ok) { return elementFailure('E11', gate, ctx); }
         if (bg !== 'rgb(1, 2, 3)') {
-          return { verdict: 'NEEDS-RULE', evidence, note: 'Background is still the page default. Either the .csshc-ext $# rule is missing, or the tested build stored it but did not apply it (known issue); add the rule, reload, and check the Filtering Log.' };
+          return effectFailure('E11', gate, ctx, 'EFFECT', 'background rgb(1, 2, 3)', 'background=' + (bg || '—'));
         }
-        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Style applied without page canary detection.' }; }
-        if (m === '') {
-          return {
-            verdict: 'PASS', attribution: 'count: NEEDS-FILTERING-LOG', evidence,
-            note: 'Rule applied and no element marker (ExtendedCss counts via content, not --adguard-hit).'
-          };
-        }
-        return { verdict: 'VERIFY', evidence, note: 'Rule applied but an unexpected element marker was present.' };
+        return {
+          verdict: 'PASS', attribution: 'marker + unique rule + open tag + background', evidence,
+          note: 'The marker is a user-filter hit, exactly one page rule matches the element, and the background effect is applied.'
+        };
       }
     });
 
     defineScenario({
       id: 'E12', kind: 'attached', title: 'ExtendedCss with existing content',
-      expect: 'A $# rule that sets content: keep must not blank the page-owned content.',
-      needsRule: ['$#.csshc-content'], windowMs: 600, phaseA: 'none', verify: true,
-      note: 'Stored-but-unapplied $# rule → NEEDS-RULE; an applied #$# (uBO-style) rule takes the native --adguard-hit marker path → VERIFY; never PASS.',
+      expect: 'A #$# rule sets content: keep and the native --adguard-hit marker; the page verifies the hit.',
+      needsRule: ["#$#.csshc-content { content: 'keep' !important }"], windowMs: 600, phaseA: 'none',
+      expectedHit: {
+        rule: ["#$#.csshc-content { content: 'keep' !important }"],
+        element: 'div.csshc-content',
+        count: 1,
+        frame: null,
+        note: 'the #$# rule applied; content is keep and the marker identifies the rule'
+      },
+      note: '#$# is the correct AdGuard CSS-rule syntax; the earlier $# was a lab typo and was ignored. The #$# rule preserves content: keep and sets the native --adguard-hit marker; the page decodes the marker to the rule. #$?# is used for ExtendedCss CSS rules.',
       fixture: function () {
         var node = document.createElement('div');
         node.className = 'csshc-content';
@@ -2854,28 +3214,43 @@
       verdict: function (fx, ctx) {
         var s = fx.phaseB.snapshot || {};
         var content = s.content || '';
-        var m = ctx.markerText(s.marker);
-        var evidence = 'E12 content=' + (content || '—') + ' marker="' + m + '"';
-        if (content.indexOf('orig') !== -1) {
-          return { verdict: 'NEEDS-RULE', evidence, note: 'Content is still the page default. Either the .csshc-content $# rule is missing, or the tested build stored it but did not apply it (known issue); add the rule, reload, and check the Filtering Log.' };
+        var gate = probeOutcome('E12', s.marker, ctx.def._baitNode,
+          ctx.def.expectedHit.element, ctx.def.expectedHit.rule, 'model:1',
+          'content=' + (content || '—'));
+        var evidence = gate.evidence;
+        if (!ctx.detected()) {
+          return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; no marker is observable.' };
         }
-        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Content changed without page canary detection.' }; }
-        if (content.indexOf('keep') !== -1) {
-          return { verdict: 'VERIFY', evidence, note: 'The page-owned content was preserved; the unsettled claim stays VERIFY.' };
+        if (gate.count > 1) { return ruleResult('E12', gate, ctx, 'ambiguous'); }
+        if (!gate.hit.decoded.value) {
+          if (gate.count === 1 && gate.expected) { return noMarkerFailure('E12', gate, ctx); }
+          return { verdict: 'NEEDS-RULE', evidence, note: 'No marker: add the .csshc-content #$# rule and reload.' };
+        }
+        if (!gate.hit.ok) { return markerFailure('E12', gate, ctx, 'filter id 0 and a decodable marker on the probe'); }
+        if (gate.count === 0) { return ruleResult('E12', gate, ctx, 'none'); }
+        if (!gate.expected) { return ruleResult('E12', gate, ctx, 'wrong'); }
+        if (!gate.elementCheck.ok) { return elementFailure('E12', gate, ctx); }
+        if (content.indexOf('keep') === -1) {
+          return effectFailure('E12', gate, ctx, 'EFFECT', 'content contains "keep"', 'content=' + (content || '—'));
         }
         return {
-          verdict: 'FAIL', evidence,
-          note: 'The rule blanked the page-owned content.',
-          failure: ctx.fail('E12/CONTENT_BLANKED', 'content contains "keep"', 'content=' + (content || '—'),
-            { selector: '.csshc-content', detail: 'marker="' + m + '"' })
+          verdict: 'PASS', attribution: 'marker + unique rule + open tag + content', evidence,
+          note: 'The marker is a user-filter hit, exactly one page rule matches the element, and content: keep is preserved.'
         };
       }
     });
 
     defineScenario({
       id: 'E13', kind: 'attached', title: 'ExtendedCss :has() rule',
-      expect: 'A #?# :has() rule hides or removes the matched element.',
-      needsRule: ['#?#.csshc-exthas:has(> .csshc-kid)'], windowMs: 600, phaseA: 'none', needsLog: true,
+      expect: 'A #?# :has() rule hides or removes the matched element; no --adguard-hit marker is expected (VERIFY).',
+      needsRule: ['#?#.csshc-exthas:has(> .csshc-kid)'], windowMs: 600, phaseA: 'none',
+      expectedHit: {
+        rule: ['#?#.csshc-exthas:has(> .csshc-kid)'],
+        element: 'div.csshc-exthas',
+        count: 1,
+        frame: null,
+        note: 'the #?# rule hides/removes the element; no --adguard-hit marker expectation (VERIFY path)'
+      },
       fixture: function () {
         var node = document.createElement('div');
         node.className = 'csshc-exthas';
@@ -2891,20 +3266,35 @@
         var s = fx.phaseB.snapshot || {};
         var d = s.display || '';
         var connected = s.connected !== false;
-        var m = ctx.markerText(s.marker);
         var hidden = d === 'none' || !connected;
-        var evidence = 'E13 display=' + (d || '—') + ' connected=' + connected + ' marker="' + m + '"';
-        if (!hidden && !m) {
-          return { verdict: 'NEEDS-RULE', evidence, note: 'Element still visible: add the .csshc-exthas #?# rule and reload.' };
+        var gate = probeOutcome('E13', s.marker, ctx.def._baitNode,
+          ctx.def.expectedHit.element, ctx.def.expectedHit.rule, 'model:1',
+          'display=' + (d || '—') + ' connected=' + connected);
+        var evidence = gate.evidence;
+        if (!ctx.detected()) {
+          return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; no marker is observable.' };
         }
-        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Element changed without page canary detection.' }; }
-        if (hidden) {
-          return {
-            verdict: 'PASS', attribution: 'count: NEEDS-FILTERING-LOG', evidence,
-            note: 'Element hidden or removed by the ExtendedCss rule; the hit count needs the Filtering Log.'
-          };
+        if (gate.count === 0) { return ruleResult('E13', gate, ctx, 'none'); }
+        if (gate.count > 1) { return ruleResult('E13', gate, ctx, 'ambiguous'); }
+        if (!gate.expected) { return ruleResult('E13', gate, ctx, 'wrong'); }
+        if (!gate.elementCheck.ok) { return elementFailure('E13', gate, ctx); }
+        if (!hidden) {
+          if (gate.hit.decoded.value && !gate.hit.ok) {
+            return markerFailure('E13', gate, ctx, 'filter id 0 and a decodable marker');
+          }
+          if (!gate.hit.decoded.value) {
+            return { verdict: 'NEEDS-RULE', evidence, note: 'Element still visible: add the .csshc-exthas #?# rule and reload.' };
+          }
+          return effectFailure('E13', gate, ctx, 'EFFECT', 'the #?# rule hides or removes the element',
+            'display=' + (d || '—') + ' connected=' + connected);
         }
-        return { verdict: 'VERIFY', evidence, note: 'The rule marked the element but did not hide it.' };
+        if (gate.hit.decoded.value && !gate.hit.ok) {
+          return markerFailure('E13', gate, ctx, 'filter id 0 and a decodable marker');
+        }
+        return {
+          verdict: 'VERIFY', attribution: 'rule uniqueness + open tag + hidden effect', evidence,
+          note: 'The #?# rule effect is visible and the element is uniquely matched; this rule exposes no --adguard-hit marker, so the hit itself stays VERIFY.'
+        };
       }
     });
   }

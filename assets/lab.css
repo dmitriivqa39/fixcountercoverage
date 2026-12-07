@@ -491,7 +491,7 @@ footer a { color: var(--muted); }
 /* E11: the user rule paints rgb(1, 2, 3); the page default must differ. */
 .csshc-ext { background: rgb(9, 9, 9); color: #fff; }
 
-/* E12: page-owned content that a $# rule may preserve or blank. */
+/* E12: page-owned content that a #$# rule may preserve or blank. */
 .csshc-content { content: "orig"; }
 
 /* E10: page-owned malformed markers (must never make the counter throw). */

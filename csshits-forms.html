@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CssHitsCounter lab — forms, selection, focus</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/lab.css?v=6">
+<link rel="stylesheet" href="assets/lab.css?v=11">
 </head>
 <body data-lab-page="forms">
 
@@ -137,7 +137,7 @@
 
 </div>
 
-<script src="assets/lab.js?v=6"></script>
+<script src="assets/lab.js?v=11"></script>
 <script>
 (function () {
   'use strict';
@@ -917,8 +917,16 @@
 
     {
       id: 'S31', kind: 'filtered', title: 'Second removal of the same option',
-      expect: 'The collector probes the first removal once (r1=1) and dedupes the same element on the second removal (r2=0); the hit count needs the Filtering Log.',
+      expect: 'The collector probes the first removal once (r1=1) and dedupes the same element on the second removal (r2=0); total across the page phases is 2.',
       needsRule: ['.csshc-opt'], windowMs: 2400, phaseA: 'none', exclusive: true,
+      expectedHit: {
+        rule: ['##.csshc-opt'],
+        element: 'option.csshc-opt',
+        count: 1,
+        scope: 'per-removal',
+        frame: null,
+        note: 'one row on the first removal, none on the second (dedupe); total across phases is 2'
+      },
       build: function () { return null; },
       run: async function (ctx, result) {
         var aSelect = document.createElement('select');
@@ -934,7 +942,9 @@
         var ae = ctx.detach(a3, 'A');
         result.phaseA.afterDetach = ctx.selectionState(aSelect);
         ctx.attach(ae.target, a3, ae.next, 'A');
+        var phaseAMarker = ctx.marker(a3);
         result.phaseA.snapshot = ctx.selectionState(aSelect);
+        result.phaseA.marker = phaseAMarker;
         result.phaseA.status = 'done';
         result.phaseA.note = 'browser baseline; the page reattaches the option in one task';
         built['S31:A'] = a3;
@@ -955,6 +965,8 @@
         var t1 = await ctx.window(1200);
         var r1 = ctx.insertionRecords(b3).length;
         ctx.ownInsert(entry1.target, b3, entry1.next);
+        var marker = ctx.marker(b3);
+        result._probeElement = b3;
         var reattachedState = ctx.selectionState(bSelect);
         await ctx.wait(60);
         ctx.detach(b3, 'B');
@@ -967,6 +979,7 @@
         result.phaseB.snapshot = ctx.selectionState(bSelect);
         result.phaseB.snapshot.reattached = reattachedState;
         result.phaseB.snapshot.rounds = [r1, r2];
+        result.phaseB.snapshot.marker = marker;
         result.phaseB.external = allRecords.length;
         result.phaseB.insertions = allRecords.length;
         result.phaseB.controlExternal = 0;
@@ -977,22 +990,36 @@
         var r = (b.snapshot && b.snapshot.rounds) || [0, 0];
         var r1 = r[0] || 0;
         var r2 = r[1] || 0;
-        var evidence = 'S31 r1=' + r1 + ' r2=' + r2 + ' idx ' + (b.baseline ? b.baseline.index : '?') +
-          '→' + (b.snapshot ? b.snapshot.index : '?') + ' count=NEEDS-LOG; A ' +
-          (fx.phaseA && fx.phaseA.afterDetach ? fx.phaseA.afterDetach.index : '?') + '→' +
-          (fx.phaseA && fx.phaseA.snapshot ? fx.phaseA.snapshot.index : '?');
+        var phaseAHit = (fx.phaseA && fx.phaseA.marker) ? 1 : 0;
+        var phasesTotal = phaseAHit + ((b.snapshot && b.snapshot.marker) ? 1 : 0);
+        var gate = ctx.probeOutcome('S31', b.snapshot ? b.snapshot.marker : '', fx._probeElement,
+          ctx.def.expectedHit.element, ctx.def.expectedHit.rule, r1,
+          'r1=' + r1 + ' r2=' + r2 + ' phaseA=' + phaseAHit + ' phasesTotal=' + phasesTotal);
+        var evidence = gate.evidence + ' scope=' + (ctx.def.expectedHit.scope || 'per-removal');
         if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
-        if (!rulePresent(ctx, built['S31:A'])) {
-          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-opt, reload, and run again.' };
-        }
         if (r1 + r2 === 0) { return { verdict: 'NOT DETECTED', evidence, note: 'Neither removal was reinserted.' }; }
-        if (r1 === 1 && r2 === 0) {
+        if (gate.count > 1) { return ctx.ruleResult('S31', gate, ctx, 'ambiguous'); }
+        if (!gate.hit.decoded.value) {
+          if (gate.count === 1 && gate.expected) { return ctx.noMarkerFailure('S31', gate, ctx); }
+          return { verdict: 'NEEDS-RULE', evidence, note: 'No marker: add HOST##.csshc-opt and reload.' };
+        }
+        if (!gate.hit.ok) { return ctx.markerFailure('S31', gate, ctx, 'filter id 0 and a decodable marker on the option'); }
+        if (gate.count === 0) { return ctx.ruleResult('S31', gate, ctx, 'none'); }
+        if (!gate.expected) { return ctx.ruleResult('S31', gate, ctx, 'wrong'); }
+        if (!gate.elementCheck.ok) { return ctx.elementFailure('S31', gate, ctx); }
+        if (r1 === 1 && r2 === 0 && phasesTotal === 2) {
           return {
-            verdict: 'PASS', attribution: 'count: NEEDS-FILTERING-LOG', evidence,
-            note: 'The collector probed the first removal and deduped the same element on the second removal (collectedElements is per element); the hit count itself requires the Filtering Log.'
+            verdict: 'PASS', attribution: 'marker + unique rule + per-removal dedupe', evidence,
+            note: 'One row on the first removal and none on the second (dedupe); total across the page phases is 2.'
           };
         }
-        return { verdict: 'VERIFY', evidence, note: 'Insertion counts are neither 1/0 nor 0/0; the collector may be retrying or the marker state is not steady.' };
+        if (r1 === 1 && r2 === 0) {
+          return {
+            verdict: 'VERIFY', evidence,
+            note: 'The dedupe counts are 1/0, but the page cannot prove both phase markers; total across phases is ' + phasesTotal + ', not 2.'
+          };
+        }
+        return { verdict: 'VERIFY', evidence, note: 'Insertion counts are neither 1/0 nor 0/0; the dedupe claim is not steady.' };
       }
     }
   ]);

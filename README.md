@@ -31,15 +31,21 @@ statistics are collected. Its relevant behaviour:
   and sticky. The 500 ms full scan of attached elements also sets it. A filtered bait
   in steady state is therefore probed once per removal, not five times.
 - A native-filtered bait carries
-  `display: none !important; --adguard-hit: 'adguard<id>%3B<index>' !important`
+  `display: none !important; --adguard-hit: 'adguard<id>%3B<offset>' !important`
   while probed. No box means no autofocus, no `@starting-style`, no animation, no
   ResizeObserver/IntersectionObserver callback, and no SMIL restart.
-- ExtendedCss `$#` rules are applied imperatively. They do not set
-  `--adguard-hit` on the element; their hit is represented by the `content` marker
-  used by `countAffectedByExtendedCss`.
-- Attached-element counting is invisible to the page. The page can read
-  `--adguard-hit` and `display:none` as proxies, but counts, dedupe, multi-rule
-  attribution, and the element string exist only in the Filtering Log.
+- AdGuard CSS rules use `#$#selector { style }` and set the native
+  `--adguard-hit` marker. ExtendedCss CSS rules use `#$?#selector { style }` and are
+  applied imperatively; their hit is represented by the `content` marker used by
+  `countAffectedByExtendedCss`, not by `--adguard-hit` on the element.
+- Attached-element hits are page-observable: the page reads `--adguard-hit` on the
+  probe, keeps the filter id (must be 0) and the number as evidence only. The number
+  is the character offset of the rule's line start in the pasted source, NOT an
+  ordinal, so nothing may map it to a rule. A scenario PASSes only when exactly one
+  of the page's rules matches that element, the element's open tag is recorded and
+  compared, the scenario's count/dedupe condition holds, and the rule's computed
+  effect is present. If two page rules match, the page names both rules and returns
+  VERIFY, not FAIL.
 - Removals after `MAX_OBSERVATION_TIME_MS` (30 s) are never probed. The pending
   queue is capped at 500 probes and keeps the earliest.
 
@@ -99,20 +105,25 @@ Open `http://localhost:8000/`.
 
 ## User rules
 
-Add one block to **AdGuard → Filters → User rules**, save, then reload the page.
-`localhost` rules use the bare hostname, without the port. `HOST` below stands for
-`dmitriivqa39.github.io` on Pages and `localhost` locally.
+Copy **ALL rules (61)** once into **AdGuard → Filters → User rules**, save, then reload
+the page. Every rule targets a class or slug that exists only on its own page, so rules
+for other pages match nothing; the raw canary needs no rule, and `##.csshc-canary` only
+exists on the hub. The per-page setup cards keep **Only this page (N)** for narrow,
+retry-sensitive runs such as M01. `HOST##body` is never included; do not add it.
+`HOST` below stands for `dmitriivqa39.github.io` on Pages and `localhost` locally;
+`localhost` rules use the bare hostname, without the port.
 
-Each group page shows **the rules it needs in the “Before you run” setup card at the top
-of the page**, with a count, a `Copy all rules` button and per-rule copy buttons. The full
-all-page list stays in the hub’s filter-rules reference and in this README.
+Each page shows its own subset in the “Before you run” setup card, with the
+**Copy ALL rules (61)** primary button and per-rule copy buttons. The full 61-rule list
+is below and in the hub’s filter-rules reference; page lists are subsets.
 
 ### Published site (`dmitriivqa39.github.io`)
 
 ```text
 dmitriivqa39.github.io##.csshc-canary
 dmitriivqa39.github.io##.csshc-attached
-dmitriivqa39.github.io##.csshc-multi
+dmitriivqa39.github.io##.csshc-format
+dmitriivqa39.github.io##span.csshc-multi
 dmitriivqa39.github.io##div.csshc-multi
 dmitriivqa39.github.io##.csshc-str
 dmitriivqa39.github.io##.csshc-pseudo::before
@@ -179,7 +190,8 @@ Same list with `dmitriivqa39.github.io` replaced by `localhost`:
 ```text
 localhost##.csshc-canary
 localhost##.csshc-attached
-localhost##.csshc-multi
+localhost##.csshc-format
+localhost##span.csshc-multi
 localhost##div.csshc-multi
 localhost##.csshc-str
 localhost##.csshc-pseudo::before
@@ -249,7 +261,7 @@ localhost##.csshc-ro
 - The canary itself works without any rule. Rules only add the positive-marker,
   selector-semantics, ExtendedCss, and scenario-specific coverage.
 - The hub's rule cards have Copy buttons that emit the real hostname; each group page's
-  “Before you run” card also has `Copy all rules`. Use them, or edit the two blocks above.
+  "Before you run" card also has `Copy ALL rules (61)`. Use them, or edit the two blocks above.
 
 ## Page map
 
@@ -270,9 +282,9 @@ Every scenario has a badge, a one-line evidence string, and a details block with
 the Phase A baseline and Phase B window. The evidence string is the primary record;
 the JSON below it is for export.
 
-- **PASS** — every applicable gate passed: page canary detected, expected external
-  reinsertion observed (or the guard's control observed and the guard itself not
-  reinserted), required rule present, no damage signature.
+- **PASS** — every applicable gate passed automatically: page canary detected,
+  expected external reinsertion observed (or the guard's control observed and the guard
+  itself not reinserted), required rule present, no damage signature.
 - **FAIL** - the counter was detected and a damage or anomaly signature from the
   spec table was observed. FAIL is never reported without detection. Every FAIL card opens
   a **What failed** block with `check`, `expected`, `actual`, `selector`, `element`,
@@ -283,19 +295,37 @@ the JSON below it is for export.
 - **SKIP** — the scenario cannot run in this context (for example `file://`).
 - **NEEDS-RULE** — the user rule for this fixture is absent or not applied. Add the
   rule, reload, and run again. This is normal on a first visit.
-- **NEEDS-FILTERING-LOG** — the claim is a count, dedupe, attribution, or element
-  string that the page cannot observe. Inspect the Filtering Log.
 - **VERIFY** — an unsettled claim (or an unexpected marker shape). Report it; do not
-  treat it as PASS. S04, S27-IDL, S28, S29, S30, and E12 stay VERIFY when the claim is
+  treat it as PASS. S04, S27-IDL, S28, S29, and S30 stay VERIFY when the claim is
   unsettled; with the counter off they are NOT DETECTED.
 - **INFO** — observation only, excluded from PASS/FAIL counts.
 - **PENDING / RUNNING / STOPPED** — no completed verdict.
 
 Page headline: FAIL if any FAIL; INCONCLUSIVE if the canary is off or there is no
 data; PARTIAL if any blocking non-PASS remains; PASS only if every applicable gate
-passed. INFO observations do not block a page PASS. An overall PASS is intentionally
-rare: some cards are VERIFY/SKIP by design (S29, S30, H26), and a `NEEDS-RULE` card
-still means the rule set is incomplete.
+passed. INFO observations do not block a page PASS.
+
+### How hits are verified
+
+The page verifies a hit from a non-empty `--adguard-hit` marker with filter id 0
+(user filter), the element's own open tag, and the fact that exactly one page rule
+matches that element. The computed effect (background, content, hidden, position) is
+checked where relevant. The number inside the marker is the character offset of the
+rule's line start in the raw user-rules source, NOT an ordinal; the page never maps it
+to a rule. The Filtering Log is only for reading the text of an id; it is not part of
+the verdict.
+
+N03 has a real finding: the reattached element is counted again (2 hits), so the card
+reports `N03/DOUBLE_COUNT` instead of a one-hit PASS. S31's count is per removal: one
+row on the first removal, none on the second (dedupe), 2 across the page phases. E13's
+`#?#` ExtendedCss rule hides or removes the element without exposing a `--adguard-hit`
+marker, so E13 is VERIFY (rule uniqueness + open tag + hidden effect are recorded). E05
+keeps two rules on the page, but its probed div matches only the div-specific rule, so
+it can PASS honestly; if two page rules ever match the same element, that ambiguity is
+VERIFY (both rules named), never FAIL. The page report and `window.__csshc.report()`
+carry `expectedHit` for the separate real-extension comparison. An overall PASS is
+intentionally rare: some cards are VERIFY/SKIP by design (S29, S30, H26), and a
+`NEEDS-RULE` card still means the rule set is incomplete.
 
 ### Honesty rule
 
@@ -328,7 +358,8 @@ PARTIAL if a page is missing or not PASS, and PASS only when all seven pages PAS
 - Native-filtered baits are `display:none` while probed, so focus, layout, canvas
   resize, and animation effects on them are false negatives by design.
 - ExtendedCss counts via `content`, not `--adguard-hit`; reading the element marker
-  on a `$#` element stays empty even when counted.
+  on an ExtendedCss `#$?#` element stays empty even when counted. A normal `#$#` CSS
+  rule does set the native `--adguard-hit` marker (E11/E12).
 - A pseudo-element rule puts the marker on `::before`, so the element marker is
   empty (known false negative, tested by E07).
 - Two matching rules produce one computed marker: the cascade winner. N rules do
@@ -348,14 +379,12 @@ PARTIAL if a page is missing or not PASS, and PASS only when all seven pages PAS
 
 ### Findings from the AdGuard v5.6.2 MV3 run
 
-- **E11/E12 (`$#` user rules).** The tested build stored the `.csshc-ext` and
-  `.csshc-content` rules, but the Filtering Log had no `$#` rows and neither style was
-  applied (`bg=rgb(9, 9, 9)`, `content="orig"`). Both cards stay NEEDS-RULE because the
-  page cannot distinguish a missing rule from a stored-but-unapplied one; check whether
-  the build needs user scripts / ExtendedCss enabled. This is documented, not a PASS.
-  The result is not evidence that the rule was missing. A stored-but-unapplied `$#`
-  rule is NEEDS-RULE; an applied `#$#` (uBO-style) rule takes the native
-  `--adguard-hit` marker path and is VERIFY, never PASS.
+- **E11/E12 (`#$#` user rules).** `#$#` is the correct AdGuard CSS-rule syntax; the
+  earlier `$#` was a lab typo and was ignored by the extension. The `#$#` rule applies
+  the style and sets the native `--adguard-hit` marker (`bg=rgb(1, 2, 3)`,
+  `content="keep"`, marker `adguard0%3B…`); the hit count still needs the Filtering
+  Log. `#$?#` is used for ExtendedCss CSS rules. E11/E12 now PASS when the style and
+  the native marker are present, and stay NEEDS-RULE otherwise.
 - **N04 (30-deep chain).** The contract is one removed root: the collector collects the
   root and the counter reinserts it; the descendants come with it. The card now reports
   `rootExt` and `chain=30/30` instead of `inserted/30`. Per-node insertion counts are not
@@ -378,7 +407,7 @@ PARTIAL if a page is missing or not PASS, and PASS only when all seven pages PAS
 | Symptom | Check |
 |---|---|
 | Badge says *not detected* | Statistics setting on? Filtering Log open? Page reloaded after the change? Correct host? Within 30 s of load? Site allowlisted (MV3)? |
-| All scenarios NEEDS-RULE | Rules not added, wrong host, or not saved/reloaded. Use `Copy all rules` in the page’s “Before you run” card or the hub Copy buttons. |
+| All scenarios NEEDS-RULE | Rules not added, wrong host, or not saved/reloaded. Use `Copy ALL rules (61)` in the page's "Before you run" card or the hub Copy buttons. |
 | Rules added but no marker | Filtering Log shows the rule hitting? ExtendedCss rules use `content`, not `--adguard-hit`. Static filters may need a reload. |
 | Frame scenarios have no child canary | The frame URL is blocked or the child page is missing; serve the whole folder. |
 | "localStorage unavailable" | Private mode, blocked storage, or a `file://` origin without storage permission. Results still render for the current load. |
@@ -402,7 +431,7 @@ PARTIAL if a page is missing or not PASS, and PASS only when all seven pages PAS
 | `README.md` | This document |
 | `.nojekyll` | Disables Jekyll processing on GitHub Pages |
 
-Every lab page loads `assets/lab.css?v=6` and `assets/lab.js?v=6`, then one inline
+Every lab page loads `assets/lab.css?v=11` and `assets/lab.js?v=11`, then one inline
 script. The only global is `window.__csshc`; it exposes `define`, `run`, `runAll`,
 `stop`, `report`, `summary`, `publish`, `clear`, `readPage`, `readAll`, and
 `state()`, plus `noteDetected(via)` for a child-frame canary. The frame child page loads

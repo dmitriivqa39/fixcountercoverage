@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CssHitsCounter lab — DOM structure, guards, ordering</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/lab.css?v=6">
+<link rel="stylesheet" href="assets/lab.css?v=11">
 </head>
 <body data-lab-page="dom">
 
@@ -138,7 +138,7 @@
 
 </div>
 
-<script src="assets/lab.js?v=6"></script>
+<script src="assets/lab.js?v=11"></script>
 <script>
 (function () {
   'use strict';
@@ -866,6 +866,13 @@
       id: 'N03', kind: 'filtered', title: 'Removed then reattached by the page',
       expect: 'The counter probes during the 300 ms gap; the page’s own reattach must leave the bait in place, not moved or duplicated.',
       needsRule: ['.csshc-reattach'], windowMs: 1200, phaseA: 'none',
+      expectedHit: {
+        rule: ['##.csshc-reattach'],
+        element: 'span.csshc-reattach',
+        count: 2,
+        frame: null,
+        note: 'two hits: the reattached element is counted again; it stays in place and is not duplicated'
+      },
       build: function () { return null; },
       run: async function (ctx, result) {
         function make(role) {
@@ -906,8 +913,10 @@
         result.phaseB.snapshot = {
           position: Array.prototype.indexOf.call(b.wrap.children, b.bait),
           duplicates: b.wrap.querySelectorAll('.csshc-reattach').length,
-          records: ctx.insertionRecords(b.bait).length
+          records: ctx.insertionRecords(b.bait).length,
+          marker: ctx.marker(b.bait)
         };
+        result._probeElement = b.bait;
         result.phaseB.elapsedMs = 1200;
         result.phaseB.windowMs = 1200;
         result.phaseB.external = result.phaseB.snapshot.records;
@@ -919,30 +928,41 @@
       verdict: function (fx, ctx) {
         var s = fx.phaseB.snapshot || {};
         var ext = fx.phaseB.external || 0;
-        var evidence = 'N03 ext=' + ext + ' idx=' + s.position + ' dup=' + s.duplicates;
+        var gate = ctx.probeOutcome('N03', s.marker, fx._probeElement,
+          ctx.def.expectedHit.element, ctx.def.expectedHit.rule, ext,
+          'idx=' + s.position + ' dup=' + s.duplicates);
+        var evidence = gate.evidence + ' expectedCount=' + ctx.def.expectedHit.count;
         if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
-        if (!rulePresent(ctx, built['N03:A'])) {
-          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-reattach, reload, and run again.' };
-        }
         if (s.position !== 1 || s.duplicates !== 1) {
           return {
             verdict: 'FAIL', evidence,
             note: 'The page-reattached bait moved or was duplicated.',
             failure: ctx.fail('N03/POSITION', 'the page-reattached bait stays at index 1 with one copy',
               'position=' + s.position + ' duplicates=' + s.duplicates,
-              { selector: '.csshc-reattach', detail: 'ext=' + ext + '; records=' + s.records })
+              { selector: '.csshc-reattach', element: gate.elementCheck.openTag || ctx.def._baitNode,
+                rule: 'HOST##.csshc-reattach', detail: gate.evidence })
           };
         }
+        if (gate.count > 1) { return ctx.ruleResult('N03', gate, ctx, 'ambiguous'); }
+        if (!gate.hit.decoded.value) {
+          if (gate.count === 1 && gate.expected) { return ctx.noMarkerFailure('N03', gate, ctx); }
+          return { verdict: 'NEEDS-RULE', evidence, note: 'No marker: add HOST##.csshc-reattach and reload.' };
+        }
+        if (!gate.hit.ok) { return ctx.markerFailure('N03', gate, ctx, 'filter id 0 and a decodable marker on the reattached bait'); }
+        if (gate.count === 0) { return ctx.ruleResult('N03', gate, ctx, 'none'); }
+        if (!gate.expected) { return ctx.ruleResult('N03', gate, ctx, 'wrong'); }
+        if (!gate.elementCheck.ok) { return ctx.elementFailure('N03', gate, ctx); }
         if (ext >= 1) {
           return {
-            verdict: 'PASS', attribution: 'count: NEEDS-FILTERING-LOG', evidence,
-            note: 'The counter probed during the 300 ms page-reattach gap; the page’s own reattach left the element in place. The counted hit still needs the Filtering Log.'
+            verdict: 'FAIL', evidence,
+            note: 'The element stayed at index 1 and was not duplicated, but the counter counts the reattached element a second time (2 hits). This is a finding, not a one-hit PASS.',
+            failure: ctx.fail('N03/DOUBLE_COUNT', 'the reinserted element is counted again (2 hits)',
+              'marker present after reattachment; records=' + ext + '; expected count=' + ctx.def.expectedHit.count,
+              { selector: '.csshc-reattach', element: gate.elementCheck.openTag || ctx.def._baitNode,
+                rule: 'HOST##.csshc-reattach', detail: gate.evidence })
           };
         }
-        return {
-          verdict: 'NEEDS-FILTERING-LOG', evidence,
-          note: 'The counter was detected but no external reinsertion was observed; counting in place requires the Filtering Log.'
-        };
+        return { verdict: 'VERIFY', evidence, note: 'The page reattached the bait but no external reinsertion was observed; the double-count premise is not exercised.' };
       }
     },
 
