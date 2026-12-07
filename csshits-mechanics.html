@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CssHitsCounter lab — limits, queue, retries</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="assets/lab.css?v=2">
+</head>
+<body data-lab-page="mechanics">
+
+<div class="banner err" id="file-banner" hidden>
+  <strong>Opened over file://.</strong> The AdGuard content script does not run on
+  <code>file:</code> pages; every scenario will report NOT DETECTED. Serve the folder:
+  <code>python -m http.server 8000</code>, then open
+  <code>http://localhost:8000/csshits-mechanics.html</code>.
+</div>
+<noscript>
+  <div class="banner warn">
+    This lab needs JavaScript: it builds the fixtures, runs the passive suite, and renders
+    the verdicts.
+  </div>
+</noscript>
+
+<div class="container">
+
+  <header class="page-head">
+    <h1>Limits, queue, retries</h1>
+    <p class="lede">
+      M01 measures the retry-stop rule; M02 and M03 measure the 500-probe cap and the
+      25-per-5 ms batching; M04 waits for the 30 s collector timeout; M05 is a restricted
+      subtree guard; M06 is an INFO note. M01 runs first and alone; M04 runs last.
+    </p>
+    <p class="url-line">
+      <span class="badge off" id="publish-badge">not published</span>
+      Results publish to <code>localStorage</code> on this origin after a run.
+      Add the five rules below, <strong>reload</strong>, then run once.
+    </p>
+  </header>
+
+  <section class="card" aria-labelledby="status-title">
+    <h2 id="status-title">Counter status</h2>
+    <div class="row">
+      <span class="label">Page raw canary</span>
+      <span class="value"><span class="badge warn" id="canary-badge">checking</span></span>
+    </div>
+    <div class="row">
+      <span class="label">External insertions observed</span>
+      <span class="value mono" id="ext-count">0</span>
+    </div>
+    <div class="row">
+      <span class="label">Last event</span>
+      <span class="value mono" id="last-event">—</span>
+    </div>
+    <p class="sub mono" id="canary-via">no external reinsertion observed</p>
+  </section>
+
+  <section class="card" aria-labelledby="prereq-title">
+    <h2 id="prereq-title">Before you run</h2>
+    <p>
+      Enable <strong>“Help develop AdGuard filters”</strong> (Options → General →
+      Miscellaneous; older builds: “Collect hits statistics”) or keep the Filtering Log open.
+      Add this page's user rules, then <strong>reload</strong>. One passive run per page load.
+      M04 takes about 31 s.
+    </p>
+    <p class="sub">
+      Full prerequisites: <a href="index.html#prereq-title">hub → Prerequisites</a>.
+    </p>
+  </section>
+
+  <section class="card" aria-labelledby="suite-title">
+    <h2 id="suite-title">M01–M06</h2>
+    <p class="sub">
+      M01 first and alone; M04 last. Approx. 40 s including the 30 s timeout probe.
+    </p>
+    <div class="controls">
+      <button type="button" id="run-suite">Run all</button>
+      <button class="ghost" type="button" id="stop-suite" disabled>Stop</button>
+      <button class="ghost" type="button" id="copy-page-json">Copy page report</button>
+      <button class="ghost" type="button" id="reload-page">Reload page</button>
+    </div>
+    <div class="progress-wrap">
+      <progress id="suite-progress" max="1" value="0">0 / 0</progress>
+      <span id="progress-text">0 / 0</span>
+      <span class="sub" id="run-hint">One passive run per page load; reload between runs.</span>
+    </div>
+    <p class="headline off" id="page-verdict">No results yet.</p>
+    <p class="sub" id="page-counts">0 total</p>
+    <div id="scenarios"></div>
+    <details id="event-log">
+      <summary>Event log (newest first, fixed 200-row pool)</summary>
+      <ol class="log" id="log-pool"></ol>
+    </details>
+  </section>
+
+  <section class="card" aria-labelledby="rules-title">
+    <h2 id="rules-title">Rules for this page</h2>
+    <p>
+      Add to <strong>AdGuard → Filters → User rules</strong>, one per line, save, reload.
+      <code>HOST</code> is this page's hostname: <code id="rule-host">localhost</code>.
+      Copy buttons emit the real hostname. Never add <code>HOST##body</code> for M06.
+    </p>
+    <div id="rules-groups"></div>
+  </section>
+
+  <section class="card" aria-labelledby="report-title">
+    <h2 id="report-title">Page report JSON</h2>
+    <p class="sub" id="copy-status">Copy the report with the button above.</p>
+    <pre id="copy-fallback" hidden></pre>
+    <details>
+      <summary>Current page payload</summary>
+      <pre id="page-json-pre">{}</pre>
+    </details>
+  </section>
+
+  <footer>
+    <p>
+      CssHitsCounter lab · mechanics page · static, no build, no external requests.
+      <a href="csshits-dom.html">← DOM</a> ·
+      next: <a href="csshits-frames.html">Frames</a>
+    </p>
+  </footer>
+
+</div>
+
+<script src="assets/lab.js?v=2"></script>
+<script>
+(function () {
+  'use strict';
+
+  var csshc = window.__csshc;
+  var built = {};
+
+  function rulePresent(ctx, node) {
+    if (!node) { return false; }
+    return ctx.marker(node) !== '' || ctx.display(node) === 'none';
+  }
+
+  function makeFineBaits(ctx, count, cls) {
+    var wrap = document.createElement('div');
+    wrap.className = 'csshc-fine-baits';
+    var nodes = [];
+    for (var i = 0; i < count; i++) {
+      var node = document.createElement('div');
+      node.className = cls;
+      node.setAttribute('data-index', String(i));
+      wrap.appendChild(node);
+      nodes.push(node);
+    }
+    ctx.attach(ctx.slot('B'), wrap, null, 'B');
+    return { wrap: wrap, nodes: nodes };
+  }
+
+  function countInsertions(ctx, node) {
+    return ctx.insertionRecords(node).length;
+  }
+
+  function timestamps(ctx, nodes) {
+    var out = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var recs = ctx.insertionRecords(nodes[i]);
+      for (var j = 0; j < recs.length; j++) { out.push(recs[j].at); }
+    }
+    out.sort(function (a, b) { return a - b; });
+    return out;
+  }
+
+  csshc.defineAll([
+    {
+      id: 'M01', kind: 'unfiltered', title: 'Retry stop on the first marker hit',
+      expect: 'Round 1 unfiltered bait retries 2–5 times; after a filtered hit, round 3 is inserted once.',
+      needsRule: ['.csshc-hit'], windowMs: 1200, phaseA: 'none', exclusive: true,
+      build: function () { return null; },
+      run: async function (ctx, result) {
+        function unmatched() {
+          var node = document.createElement('div');
+          node.className = 'csshc-m01';
+          node.textContent = 'M01 unmatched';
+          ctx.attach(ctx.slot('B'), node, null, 'B');
+          return node;
+        }
+
+        result.phaseB.status = 'running';
+        var round1 = unmatched();
+        ctx.detach(round1, 'B');
+        var w1 = await ctx.window(1200);
+        var rec1 = ctx.insertionRecords(round1);
+        var n1 = rec1.length;
+
+        var hit = document.createElement('div');
+        hit.className = 'csshc-hit';
+        hit.textContent = 'M01 filtered hit';
+        ctx.attach(ctx.slot('B'), hit, null, 'B');
+        await ctx.wait(700);
+        var hitMarker = ctx.marker(hit);
+        built['M01:hit'] = hit;
+
+        var round3 = unmatched();
+        ctx.detach(round3, 'B');
+        var w3 = await ctx.window(1200);
+        var rec3 = ctx.insertionRecords(round3);
+        var n3 = rec3.length;
+
+        result.phaseB.status = 'done';
+        result.phaseB.snapshot = {
+          n1: n1, n3: n3, hitMarker: hitMarker,
+          t1: rec1.map(function (r) { return r.at; }),
+          t3: rec3.map(function (r) { return r.at; })
+        };
+        result.phaseB.external = n1 + n3;
+        result.phaseB.insertions = result.phaseB.external;
+        result.phaseB.windowMs = 1200;
+        result.phaseB.elapsedMs = w1.elapsedMs + 700 + w3.elapsedMs;
+        result.phaseB.controlExternal = 0;
+        ctx.log('SNAPSHOT', 'M01 r1=' + n1 + ' hitMarker="' + hitMarker + '" r3=' + n3);
+      },
+      verdict: function (fx, ctx) {
+        var s = fx.phaseB.snapshot || {};
+        var n1 = s.n1 || 0;
+        var n3 = s.n3 || 0;
+        var evidence = 'M01 r1=' + n1 + ' hitMarker="' + (s.hitMarker || '') + '" r3=' + n3 +
+          ' t=[' + (s.t1 || []).join(',') + '|' + (s.t3 || []).join(',') + ']';
+        if (!ctx.detected()) {
+          return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; M01 is a measurement and needs a detected counter.' };
+        }
+        if (!s.hitMarker) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-hit, reload, and run again.' };
+        }
+        if (n1 === 1) {
+          return { verdict: 'VERIFY', evidence, note: 'Round 1 was inserted once; marker styles may already have been applied.' };
+        }
+        if (n1 >= 2 && n1 <= 5 && n3 === 1) {
+          return { verdict: 'PASS', evidence, note: 'Round 1 retried before the hit; round 3 was inserted once after markerStylesApplied.' };
+        }
+        if (n3 > 1) {
+          return { verdict: 'FAIL', evidence, note: 'Round 3 retried after the marker hit; the global stop did not hold.' };
+        }
+        return { verdict: 'FAIL', evidence, note: 'The retry-stop sequence did not match 2–5 insertions then one.' };
+      }
+    },
+
+    {
+      id: 'M02', kind: 'filtered', title: '500-probe cap keeps the earliest',
+      expect: '600 filtered baits removed in order: the first 500 are reinserted and the last 100 are dropped.',
+      needsRule: ['.csshc-cap'], windowMs: 4000, phaseA: 'none',
+      build: function () { return null; },
+      run: async function (ctx, result) {
+        var made = makeFineBaits(ctx, 600, 'csshc-cap');
+        var ruleOk = rulePresent(ctx, made.nodes[0]);
+        result.phaseB.status = 'running';
+        result.phaseB.baseline = { count: 600, ruleOk: ruleOk };
+        for (var i = 0; i < made.nodes.length; i++) { ctx.detach(made.nodes[i], 'B'); }
+        var timing = await ctx.window(4000);
+        var first500 = 0;
+        var last100 = 0;
+        var unique = 0;
+        for (var j = 0; j < made.nodes.length; j++) {
+          var n = countInsertions(ctx, made.nodes[j]);
+          if (n > 0) {
+            unique++;
+            if (j < 500) { first500++; } else { last100++; }
+          }
+        }
+        result.phaseB.status = 'done';
+        result.phaseB.snapshot = { unique: unique, first500: first500, last100: last100 };
+        result.phaseB.external = unique;
+        result.phaseB.insertions = unique;
+        result.phaseB.windowMs = 4000;
+        result.phaseB.elapsedMs = timing.elapsedMs;
+        result.phaseB.controlExternal = 0;
+        ctx.log('SNAPSHOT', 'M02 unique=' + unique + '/600 first500=' + first500 + ' last100=' + last100);
+      },
+      verdict: function (fx, ctx) {
+        var s = fx.phaseB.snapshot || {};
+        var u = s.unique || 0;
+        var evidence = 'M02 unique=' + u + '/600 first500=' + (s.first500 || 0) + ' last100=' + (s.last100 || 0);
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the cap is not exercised.' }; }
+        if (!fx.phaseB.baseline || !fx.phaseB.baseline.ruleOk) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-cap, reload, and run again.' };
+        }
+        if (u === 600) { return { verdict: 'FAIL', evidence, note: 'All 600 baits were reinserted; the 500 cap did not hold.' }; }
+        if (u === 500 && s.first500 === 500 && s.last100 === 0) {
+          return { verdict: 'PASS', evidence, note: 'Exactly the earliest 500 were kept and the last 100 dropped.' };
+        }
+        if (u > 0 && u < 500) {
+          return { verdict: 'VERIFY', evidence, note: 'Fewer than the 500 cap were reinserted; the run may have been truncated.' };
+        }
+        if (u === 0) { return { verdict: 'NOT DETECTED', evidence, note: 'No bait was reinserted.' }; }
+        return { verdict: 'FAIL', evidence, note: 'The cap result is not the earliest-500 set.' };
+      }
+    },
+
+    {
+      id: 'M03', kind: 'filtered', title: 'Batching 25 per 5 ms',
+      expect: '60 baits are reinserted in about three chunks with short gaps; the timestamps are the evidence.',
+      needsRule: ['.csshc-batch'], windowMs: 2000, phaseA: 'none',
+      build: function () { return null; },
+      run: async function (ctx, result) {
+        var made = makeFineBaits(ctx, 60, 'csshc-batch');
+        var ruleOk = rulePresent(ctx, made.nodes[0]);
+        result.phaseB.status = 'running';
+        result.phaseB.baseline = { count: 60, ruleOk: ruleOk };
+        for (var i = 0; i < made.nodes.length; i++) { ctx.detach(made.nodes[i], 'B'); }
+        var timing = await ctx.window(2000);
+        var inserted = 0;
+        for (var j = 0; j < made.nodes.length; j++) {
+          if (countInsertions(ctx, made.nodes[j]) > 0) { inserted++; }
+        }
+        var times = timestamps(ctx, made.nodes);
+        var gaps = [];
+        var chunks = times.length ? 1 : 0;
+        for (var k = 1; k < times.length; k++) {
+          var gap = times[k] - times[k - 1];
+          gaps.push(gap);
+          if (gap > 3) { chunks++; }
+        }
+        result.phaseB.status = 'done';
+        result.phaseB.snapshot = { inserted: inserted, chunks: chunks, gaps: gaps, count: times.length };
+        result.phaseB.external = inserted;
+        result.phaseB.insertions = inserted;
+        result.phaseB.windowMs = 2000;
+        result.phaseB.elapsedMs = timing.elapsedMs;
+        result.phaseB.controlExternal = 0;
+        ctx.log('SNAPSHOT', 'M03 inserted=' + inserted + '/60 chunks=' + chunks + ' gaps=' + gaps.slice(0, 12).join(','));
+      },
+      verdict: function (fx, ctx) {
+        var s = fx.phaseB.snapshot || {};
+        var evidence = 'M03 ext=' + (s.inserted || 0) + '/60 chunks=' + (s.chunks || 0) +
+          ' gaps=[' + (s.gaps || []).slice(0, 12).join(',') + ']';
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; batching is not exercised.' }; }
+        if (!fx.phaseB.baseline || !fx.phaseB.baseline.ruleOk) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-batch, reload, and run again.' };
+        }
+        if ((s.inserted || 0) === 0) { return { verdict: 'NOT DETECTED', evidence, note: 'None of the 60 baits was reinserted.' }; }
+        if (s.inserted !== 60) { return { verdict: 'FAIL', evidence, note: 'Fewer than 60 baits were reinserted.' }; }
+        if (s.chunks >= 2 && s.chunks <= 4) {
+          return { verdict: 'PASS', evidence, note: '60 insertions arrived in batched chunks; the gaps are reported.' };
+        }
+        return { verdict: 'VERIFY', evidence, note: '60 insertions were seen but the chunk pattern is ambiguous at this resolution.' };
+      }
+    },
+
+    {
+      id: 'M05', kind: 'guard', title: 'Restricted subtree with an image',
+      expect: 'A detached div containing an img must not be reinserted; the control proves the counter is active.',
+      needsRule: ['.csshc-restricted'], windowMs: 800, phaseA: 'sync',
+      build: function (ctx, role) {
+        var div = document.createElement('div');
+        div.className = 'csshc-restricted';
+        var img = document.createElement('img');
+        img.alt = '';
+        img.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+        div.appendChild(img);
+        div.appendChild(document.createTextNode('M05 restricted'));
+        built['M05:' + role] = div;
+        return div;
+      },
+      snapshot: function (ctx, node) { return {}; },
+      verdict: function (fx, ctx) {
+        var ext = ctx.ext('B');
+        var ctl = ctx.ext('ctl');
+        var evidence = 'M05 ext=' + ext + ' ctl=' + ctl;
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the control was not reinserted either.' }; }
+        if (ctl < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'The control was not reinserted; a guard cannot pass.' }; }
+        if (ext > 0) { return { verdict: 'FAIL', evidence, note: 'The restricted div subtree was reinserted.' }; }
+        return { verdict: 'PASS', evidence, note: 'Restricted subtree skipped; control reinserted.' };
+      }
+    },
+
+    {
+      id: 'M06', kind: 'observation', title: 'body / html are ignored',
+      expect: 'body and html are in IGNORED_TAGS; never add a ##body rule.',
+      info: true, phaseA: 'none',
+      verdict: function () {
+        return {
+          verdict: 'INFO',
+          evidence: 'M06 note=body-ignored-no-rule',
+          note: 'The counter never reinserts body/html, and hiding body/html would break the page. This is a note, not a test.'
+        };
+      }
+    },
+
+    {
+      id: 'M04', kind: 'filtered', title: '30 s collector timeout',
+      expect: 'A bait removed at t≥31 s must not be reinserted; the collector stops after 30 s.',
+      needsRule: ['.csshc-late'], windowMs: 1200, phaseA: 'none', exclusive: true,
+      build: function () { return null; },
+      run: async function (ctx, result) {
+        var node = document.createElement('div');
+        node.className = 'csshc-late';
+        node.textContent = 'M04 late bait';
+        ctx.attach(ctx.slot('B'), node, null, 'B');
+        built['M04:late'] = node;
+        var ruleOk = rulePresent(ctx, node);
+        result.phaseB.status = 'waiting';
+        var remaining = 31050 - performance.now();
+        if (remaining > 0) { await ctx.wait(Math.ceil(remaining)); }
+        var removedAt = Math.round(performance.now());
+        result.phaseB.baseline = { removedAt: removedAt, ruleOk: ruleOk };
+        ctx.detach(node, 'B');
+        var timing = await ctx.window(1200);
+        var ext = ctx.insertionRecords(node).length;
+        result.phaseB.status = 'done';
+        result.phaseB.snapshot = { ext: ext, removedAt: removedAt, ruleOk: ruleOk };
+        result.phaseB.external = ext;
+        result.phaseB.insertions = ext;
+        result.phaseB.windowMs = 1200;
+        result.phaseB.elapsedMs = timing.elapsedMs;
+        result.phaseB.controlExternal = 0;
+        ctx.log('SNAPSHOT', 'M04 removed at ' + removedAt + ' ms; ext=' + ext);
+      },
+      verdict: function (fx, ctx) {
+        var s = fx.phaseB.snapshot || {};
+        var evidence = 'M04 ext=' + (s.ext || 0) + ' t=' + (s.removedAt || 0) + 'ms counter=' + ctx.detected();
+        if (!ctx.detected()) {
+          return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the timeout probe was not exercised.' };
+        }
+        if (!s.ruleOk) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-late, reload, and run again.' };
+        }
+        if ((s.ext || 0) > 0) {
+          return { verdict: 'FAIL', evidence, note: 'The bait removed after the collector timeout was reinserted.' };
+        }
+        return { verdict: 'PASS', evidence, note: 'Removal at ≥31 s was not reinserted; the collector timed out.' };
+      }
+    }
+  ]);
+})();
+</script>
+
+</body>
+</html>

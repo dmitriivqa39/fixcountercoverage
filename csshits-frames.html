@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CssHitsCounter lab — frames and per-frame counting</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="assets/lab.css?v=2">
+</head>
+<body data-lab-page="frames">
+
+<div class="banner err" id="file-banner" hidden>
+  <strong>Opened over file://.</strong> The AdGuard content script does not run on
+  <code>file:</code> pages; every scenario will report NOT DETECTED. Serve the folder:
+  <code>python -m http.server 8000</code>, then open
+  <code>http://localhost:8000/csshits-frames.html</code>.
+</div>
+<noscript>
+  <div class="banner warn">
+    This lab needs JavaScript: it builds the frames, runs the passive suite, and renders
+    the verdicts.
+  </div>
+</noscript>
+
+<div class="container">
+
+  <header class="page-head">
+    <h1>Frames and per-frame counting</h1>
+    <p class="lede">
+      Each child owns its canary and ledger. F01 and F05 gate on the child’s canary, not the
+      parent’s. F02/F03 report whether the content script reaches srcdoc/about:blank; F04 is
+      a Filtering Log frame-column finding.
+    </p>
+    <p class="url-line">
+      <span class="badge off" id="publish-badge">not published</span>
+      Results publish to <code>localStorage</code> on this origin after a run.
+      Add this page's rules, <strong>reload</strong>, then run once.
+    </p>
+  </header>
+
+  <section class="card" aria-labelledby="status-title">
+    <h2 id="status-title">Counter status</h2>
+    <div class="row">
+      <span class="label">Page raw canary</span>
+      <span class="value"><span class="badge warn" id="canary-badge">checking</span></span>
+    </div>
+    <div class="row">
+      <span class="label">External insertions observed</span>
+      <span class="value mono" id="ext-count">0</span>
+    </div>
+    <div class="row">
+      <span class="label">Last event</span>
+      <span class="value mono" id="last-event">—</span>
+    </div>
+    <p class="sub mono" id="canary-via">no external reinsertion observed</p>
+  </section>
+
+  <section class="card" aria-labelledby="prereq-title">
+    <h2 id="prereq-title">Before you run</h2>
+    <p>
+      Enable <strong>“Help develop AdGuard filters”</strong> (Options → General →
+      Miscellaneous; older builds: “Collect hits statistics”) or keep the Filtering Log open.
+      Add this page's user rules, then <strong>reload</strong>. One passive run per page load.
+    </p>
+    <p class="sub">
+      Full prerequisites: <a href="index.html#prereq-title">hub → Prerequisites</a>.
+    </p>
+  </section>
+
+  <section class="card" aria-labelledby="suite-title">
+    <h2 id="suite-title">F01–F05</h2>
+    <p class="sub">
+      Same-origin child, srcdoc, about:blank, a frame-targeted hit, and an independent child
+      canary. Approx. 9 s with the counter detected.
+    </p>
+    <div class="controls">
+      <button type="button" id="run-suite">Run all</button>
+      <button class="ghost" type="button" id="stop-suite" disabled>Stop</button>
+      <button class="ghost" type="button" id="copy-page-json">Copy page report</button>
+      <button class="ghost" type="button" id="reload-page">Reload page</button>
+    </div>
+    <div class="progress-wrap">
+      <progress id="suite-progress" max="1" value="0">0 / 0</progress>
+      <span id="progress-text">0 / 0</span>
+      <span class="sub" id="run-hint">One passive run per page load; reload between runs.</span>
+    </div>
+    <p class="headline off" id="page-verdict">No results yet.</p>
+    <p class="sub" id="page-counts">0 total</p>
+    <div id="scenarios"></div>
+    <details id="event-log">
+      <summary>Event log (newest first, fixed 200-row pool)</summary>
+      <ol class="log" id="log-pool"></ol>
+    </details>
+  </section>
+
+  <section class="card" aria-labelledby="rules-title">
+    <h2 id="rules-title">Rules for this page</h2>
+    <p>
+      Add to <strong>AdGuard → Filters → User rules</strong>, one per line, save, reload.
+      <code>HOST</code> is this page's hostname: <code id="rule-host">localhost</code>.
+      Copy buttons emit the real hostname.
+    </p>
+    <div id="rules-groups"></div>
+  </section>
+
+  <section class="card" aria-labelledby="report-title">
+    <h2 id="report-title">Page report JSON</h2>
+    <p class="sub" id="copy-status">Copy the report with the button above.</p>
+    <pre id="copy-fallback" hidden></pre>
+    <details>
+      <summary>Current page payload</summary>
+      <pre id="page-json-pre">{}</pre>
+    </details>
+  </section>
+
+  <footer>
+    <p>
+      CssHitsCounter lab · frames page · static, no build, no external requests.
+      <a href="csshits-mechanics.html">← Mechanics</a> ·
+      next: <a href="csshits-modern.html">P7 hypotheses</a> ·
+      child: <a href="csshits-frame.html">csshits-frame.html</a>
+    </p>
+  </footer>
+
+</div>
+
+<script src="assets/lab.js?v=2"></script>
+<script>
+(function () {
+  'use strict';
+
+  var csshc = window.__csshc;
+  var ORIGIN = location.origin === 'null' ? '*' : location.origin;
+  var framePending = new Map();
+  var frameSeq = 0;
+
+  function frameRunId(prefix) {
+    frameSeq++;
+    return prefix + '-' + Date.now() + '-' + frameSeq;
+  }
+
+  function makeFrame(ctx, runId) {
+    var iframe = document.createElement('iframe');
+    iframe.className = 'frame-slot';
+    iframe.setAttribute('title', 'csshits frame ' + runId);
+    iframe.src = 'csshits-frame.html?run=' + encodeURIComponent(runId);
+    ctx.mount.appendChild(iframe);
+    var entry = { iframe: iframe, runId: runId, waiters: [] };
+    framePending.set(runId, entry);
+    return entry;
+  }
+
+  function removeWaiter(entry, waiter) {
+    var index = entry.waiters.indexOf(waiter);
+    if (index >= 0) { entry.waiters.splice(index, 1); }
+    clearTimeout(waiter.timer);
+  }
+
+  function resolveWaiters(entry, data) {
+    for (var i = 0; i < entry.waiters.length; i++) {
+      var waiter = entry.waiters[i];
+      if (waiter.msg === data.msg && (!waiter.cmd || (data.payload && data.payload.cmd === waiter.cmd))) {
+        removeWaiter(entry, waiter);
+        waiter.resolve(data);
+        return;
+      }
+    }
+  }
+
+  function waitFrame(entry, msg, cmd, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      var waiter = { msg: msg, cmd: cmd, resolve: resolve, reject: reject, timer: 0 };
+      waiter.timer = setTimeout(function () {
+        removeWaiter(entry, waiter);
+        reject(new Error('frame ' + msg + (cmd ? ' ' + cmd : '') + ' timed out'));
+      }, timeoutMs || 5000);
+      entry.waiters.push(waiter);
+    });
+  }
+
+  function sendFrame(entry, cmd) {
+    try {
+      entry.iframe.contentWindow.postMessage({
+        v: 1, kind: 'csshits-frame-cmd', runId: entry.runId, cmd: cmd
+      }, ORIGIN);
+    } catch (err) { /* frame gone */ }
+  }
+
+  function closeFrame(entry) {
+    framePending.delete(entry.runId);
+    for (var i = 0; i < entry.waiters.length; i++) {
+      clearTimeout(entry.waiters[i].timer);
+      entry.waiters[i].reject(new Error('frame closed'));
+    }
+    entry.waiters = [];
+    if (entry.iframe.parentNode) { entry.iframe.remove(); }
+  }
+
+  window.addEventListener('message', function (event) {
+    if (event.origin !== location.origin && location.protocol !== 'file:') { return; }
+    var data = event.data;
+    if (!data || data.v !== 1 || data.kind !== 'csshits-frame') { return; }
+    var entry = framePending.get(data.runId);
+    if (!entry) { return; }
+    if (event.source !== entry.iframe.contentWindow) { return; }
+    resolveWaiters(entry, data);
+  });
+
+  function childReady(entry, payload) {
+    if (payload && payload.detected) { csshc.noteDetected('child ' + entry.runId); }
+  }
+
+  function inlineFrameHtml() {
+    var cssHref = new URL('assets/lab.css?v=2', location.href).href;
+    return '<!doctype html><html><head><meta charset="utf-8">' +
+      '<link rel="stylesheet" href="' + cssHref + '"></head><body>' +
+      '<div class="csshc-canary-raw" aria-hidden="true"></div>' +
+      '<select class="csshc-select">' +
+      '<option value="a">A</option>' +
+      '<option class="csshc-srcdoc" selected>C</option>' +
+      '<option value="d">D</option>' +
+      '</select>' +
+      '<scr' + 'ipt>' +
+      'setTimeout(function(){var c=document.querySelector(".csshc-canary-raw");if(c){c.remove();}},500);' +
+      'setTimeout(function(){var o=document.querySelector(".csshc-srcdoc");if(o){o.remove();}},650);' +
+      '</scr' + 'ipt></body></html>';
+  }
+
+  function observeInlineFrame(ctx, result, srcdoc) {
+    return new Promise(function (resolve, reject) {
+      var iframe = document.createElement('iframe');
+      iframe.className = 'frame-slot';
+      iframe.setAttribute('title', srcdoc ? 'srcdoc frame' : 'about:blank frame');
+      ctx.mount.appendChild(iframe);
+
+      function cleanup() {
+        if (iframe.parentNode) { iframe.remove(); }
+      }
+
+      function afterDocument() {
+        var doc = iframe.contentDocument;
+        if (!doc) {
+          result.phaseB.status = 'error';
+          result.phaseB.snapshot = { error: 'no frame document' };
+          cleanup();
+          resolve();
+          return;
+        }
+        var canary = doc.querySelector('.csshc-canary-raw');
+        var option = doc.querySelector('.csshc-srcdoc');
+        var ledger = new Map();
+        if (canary) { ledger.set(canary, { role: 'canary', external: 0 }); }
+        if (option) { ledger.set(option, { role: 'option', external: 0 }); }
+        var counts = { canary: 0, option: 0, total: 0, firstAt: null };
+        var started = performance.now();
+        var observer = new MutationObserver(function (records) {
+          for (var i = 0; i < records.length; i++) {
+            var added = records[i].addedNodes;
+            for (var j = 0; j < added.length; j++) {
+              var node = added[j];
+              if (node.nodeType !== 1) { continue; }
+              var entry = ledger.get(node);
+              if (!entry) { continue; }
+              entry.external++;
+              counts.total++;
+              if (entry.role === 'canary') { counts.canary++; }
+              if (entry.role === 'option') { counts.option++; }
+              if (counts.firstAt === null) { counts.firstAt = Math.round(performance.now() - started); }
+            }
+          }
+        });
+        observer.observe(doc, { childList: true, subtree: true });
+
+        ctx.wait(2000).then(function () {
+          observer.disconnect();
+          result.phaseB.status = 'done';
+          result.phaseB.snapshot = {
+            canary: counts.canary,
+            ext: counts.option,
+            total: counts.total,
+            timing: counts.firstAt,
+            doc: srcdoc ? 'srcdoc' : 'about:blank',
+            canaryPresent: !!canary,
+            optionPresent: !!option
+          };
+          result.phaseB.external = counts.option;
+          result.phaseB.windowMs = 2000;
+          result.phaseB.elapsedMs = 2000;
+          result.phaseB.controlExternal = 0;
+          result.child = { detected: counts.canary > 0, canaryInsertions: counts.canary };
+          if (counts.canary > 0) { csshc.noteDetected(srcdoc ? 'srcdoc frame' : 'about:blank frame'); }
+          cleanup();
+          resolve();
+        }, function (err) {
+          observer.disconnect();
+          cleanup();
+          reject(err);
+        });
+      }
+
+      if (srcdoc) {
+        iframe.srcdoc = inlineFrameHtml();
+        iframe.addEventListener('load', function () {
+          ctx.wait(100).then(afterDocument, function (err) { cleanup(); reject(err); });
+        }, { once: true });
+      } else {
+        iframe.src = 'about:blank';
+        iframe.addEventListener('load', function () {
+          var doc = iframe.contentDocument;
+          try {
+            doc.open();
+            doc.write(inlineFrameHtml());
+            doc.close();
+          } catch (err) { /* finding */ }
+          ctx.wait(100).then(afterDocument, function (err) { cleanup(); reject(err); });
+        }, { once: true });
+      }
+    });
+  }
+
+  csshc.defineAll([
+    {
+      id: 'F01', kind: 'filtered', title: 'Same-origin child S01 with its own canary',
+      expect: 'The child runs the placeholder wipe sequence and self-reports; the child canary, not the parent, gates the verdict.',
+      needsRule: ['.csshc-opt'], windowMs: 3000, phaseA: 'none', exclusive: true,
+      build: function () { return null; },
+      run: async function (ctx, result) {
+        var runId = frameRunId('f01');
+        var entry = makeFrame(ctx, runId);
+        var ready = null;
+        var phaseA = null;
+        var phaseB = null;
+        try {
+          ready = await waitFrame(entry, 'ready', null, 5000);
+          childReady(entry, ready.payload);
+          sendFrame(entry, 'prepare');
+          await waitFrame(entry, 'reply', 'prepare', 3000);
+          sendFrame(entry, 'phase-a');
+          phaseA = (await waitFrame(entry, 'reply', 'phase-a', 3000)).payload.phaseA;
+          sendFrame(entry, 'phase-b');
+          phaseB = (await waitFrame(entry, 'reply', 'phase-b', 5000)).payload.phaseB;
+          result.phaseA.status = 'done';
+          result.phaseA.child = phaseA;
+          result.phaseA.note = 'child self-report; the placeholder insert+remove is counter-like';
+          result.phaseB.status = 'done';
+          result.phaseB.child = phaseB;
+          result.phaseB.baseline = phaseB.pre;
+          result.phaseB.afterDetach = phaseB.pre;
+          result.phaseB.snapshot = phaseB.final;
+          result.phaseB.external = phaseB.ext;
+          result.phaseB.insertions = phaseB.ext;
+          result.phaseB.windowMs = phaseB.windowMs;
+          result.phaseB.elapsedMs = phaseB.windowMs;
+          result.phaseB.controlExternal = 0;
+          result.child = {
+            detected: !!(ready.payload && ready.payload.detected),
+            canaryInsertions: ready.payload ? ready.payload.canaryInsertions : 0
+          };
+        } catch (err) {
+          result.phaseB.status = 'error';
+          result.phaseB.snapshot = { error: String(err && err.message || err) };
+          result.phaseB.external = 0;
+          result.child = { detected: false, canaryInsertions: 0, error: String(err && err.message || err) };
+        } finally {
+          closeFrame(entry);
+        }
+      },
+      verdict: function (fx, ctx) {
+        var child = fx.child || {};
+        var a = fx.phaseA.child || {};
+        var b = fx.phaseB.child || {};
+        var pre = b.pre || {};
+        var final = b.final || {};
+        var evidence = 'F01 childCanary=' + (child.detected ? 1 : 0) + ' ext=' + (b.ext || 0) +
+          ' idx ' + (pre.index != null ? pre.index : '?') + '→' + (final.index != null ? final.index : '?') +
+          ' change=' + (final.change || 0) +
+          '; A ' + (a.pre ? a.pre.index + '→' + a.during.index + '→' + a.after.index : 'n/a');
+        if (!child.detected) {
+          return { verdict: 'NOT DETECTED', evidence, note: 'The child canary was not detected; the parent canary cannot gate this frame.' };
+        }
+        if ((b.ext || 0) < 1) {
+          return { verdict: 'NOT DETECTED', evidence, note: 'The child canary detected but the child bait was not reinserted.' };
+        }
+        if (pre.index === 2 && final.index === 2) {
+          return { verdict: 'PASS', evidence, note: 'Child detected and reinserted; selected C survived the child probe window.' };
+        }
+        if (pre.index === 2 && final.index === 0) {
+          return { verdict: 'FAIL', evidence, note: 'The child placeholder insert+remove wiped C to A (idx 0) inside the frame.' };
+        }
+        return { verdict: 'VERIFY', evidence, note: 'The child reported an unexpected selection sequence.' };
+      }
+    },
+
+    {
+      id: 'F02', kind: 'observation', title: 'srcdoc frame injection finding',
+      expect: 'Does the content script run in an about:srcdoc frame? VERIFY when the child canary detects; NOT DETECTED finding otherwise.',
+      windowMs: 2000, phaseA: 'none',
+      build: function () { return null; },
+      run: async function (ctx, result) {
+        await observeInlineFrame(ctx, result, true);
+      },
+      verdict: function (fx, ctx) {
+        var s = fx.phaseB.snapshot || {};
+        var evidence = 'F02 canary=' + (s.canary || 0) + ' ext=' + (s.ext || 0) + ' timing=' + (s.timing == null ? 'none' : s.timing + 'ms');
+        if (!(s.canary > 0)) {
+          return { verdict: 'NOT DETECTED', evidence, note: 'No child canary reinsertion in the srcdoc frame: the content script is absent or late (finding).' };
+        }
+        return { verdict: 'VERIFY', evidence, note: 'The srcdoc frame got a canary hit; injection timing is a finding, not a pass.' };
+      }
+    },
+
+    {
+      id: 'F03', kind: 'observation', title: 'about:blank injection timing',
+      expect: 'Does the content script reach an about:blank document written by the parent? VERIFY when detected; NOT DETECTED finding otherwise.',
+      windowMs: 2000, phaseA: 'none',
+      build: function () { return null; },
+      run: async function (ctx, result) {
+        await observeInlineFrame(ctx, result, false);
+      },
+      verdict: function (fx, ctx) {
+        var s = fx.phaseB.snapshot || {};
+        var evidence = 'F03 canary=' + (s.canary || 0) + ' ext=' + (s.ext || 0) + ' timing=' + (s.timing == null ? 'none' : s.timing + 'ms') + ' doc=' + (s.doc || '?');
+        if (!(s.canary > 0)) {
+          return { verdict: 'NOT DETECTED', evidence, note: 'No child canary reinsertion after document.write: content-script injection timing is a finding.' };
+        }
+        return { verdict: 'VERIFY', evidence, note: 'The about:blank frame got a canary hit; relative to document.write this remains a finding.' };
+      }
+    },
+
+    {
+      id: 'F04', kind: 'observation', title: 'Frame-targeted hit attribution',
+      expect: 'The child frame can show a marker, but the rule attribution needs the Filtering Log frame column.',
+      needsRule: ['.csshc-framehit'], needsLog: true, windowMs: 1000, phaseA: 'none',
+      build: function () { return null; },
+      run: async function (ctx, result) {
+        var runId = frameRunId('f04');
+        var entry = makeFrame(ctx, runId);
+        var marker = '';
+        var childDetected = false;
+        try {
+          var ready = await waitFrame(entry, 'ready', null, 5000);
+          childReady(entry, ready.payload);
+          childDetected = !!(ready.payload && ready.payload.detected);
+          var doc = entry.iframe.contentDocument;
+          if (doc && doc.body) {
+            var hit = doc.createElement('div');
+            hit.className = 'csshc-framehit';
+            hit.textContent = 'frame hit';
+            doc.body.appendChild(hit);
+            if (childDetected) { csshc.noteDetected('frame F04'); }
+            await ctx.wait(900);
+            try {
+              marker = entry.iframe.contentWindow.getComputedStyle(hit).getPropertyValue('--adguard-hit').trim();
+            } catch (err) { marker = ''; }
+          }
+          result.phaseB.status = 'done';
+          result.phaseB.snapshot = { marker: marker, childDetected: childDetected };
+          result.phaseB.external = 0;
+          result.phaseB.windowMs = 900;
+          result.phaseB.elapsedMs = 900;
+          result.phaseB.controlExternal = 0;
+          result.child = { detected: childDetected };
+        } catch (err) {
+          result.phaseB.status = 'error';
+          result.phaseB.snapshot = { error: String(err && err.message || err) };
+          result.phaseB.external = 0;
+        } finally {
+          closeFrame(entry);
+        }
+      },
+      verdict: function (fx, ctx) {
+        var s = fx.phaseB.snapshot || {};
+        var evidence = 'F04 childCanary=' + (s.childDetected ? 1 : 0) + ' marker="' + (s.marker || '') + '"';
+        if (!s.childDetected) {
+          return { verdict: 'NOT DETECTED', evidence, note: 'The child frame canary was not detected.' };
+        }
+        if (s.marker) {
+          return { verdict: 'NEEDS-FILTERING-LOG', evidence, note: 'The frame element carries a marker; which frame/rule was credited requires the Filtering Log frame column.' };
+        }
+        return { verdict: 'NEEDS-RULE', evidence, note: 'The child canary detected but the frame-hit marker is empty; add HOST##.csshc-framehit and reload.' };
+      }
+    },
+
+    {
+      id: 'F05', kind: 'filtered', title: 'Child canary independent of parent timing',
+      expect: 'The child detects from its own boot canary even when the parent delays every command.',
+      needsRule: [], windowMs: 1000, phaseA: 'none', exclusive: true,
+      build: function () { return null; },
+      run: async function (ctx, result) {
+        var runId = frameRunId('f05');
+        var entry = makeFrame(ctx, runId);
+        var ready = null;
+        var parentDelay = 1200;
+        try {
+          ready = await waitFrame(entry, 'ready', null, 5000);
+          childReady(entry, ready.payload);
+          await ctx.wait(parentDelay);
+          result.phaseB.status = 'done';
+          result.phaseB.snapshot = {
+            childCanary: !!(ready.payload && ready.payload.detected),
+            canaryInsertions: ready.payload ? ready.payload.canaryInsertions : 0,
+            parentDelay: parentDelay
+          };
+          result.phaseB.external = 0;
+          result.phaseB.windowMs = parentDelay;
+          result.phaseB.elapsedMs = parentDelay;
+          result.phaseB.controlExternal = 0;
+          result.child = { detected: !!(ready.payload && ready.payload.detected) };
+        } catch (err) {
+          result.phaseB.status = 'error';
+          result.phaseB.snapshot = { error: String(err && err.message || err) };
+          result.phaseB.external = 0;
+          result.child = { detected: false };
+        } finally {
+          closeFrame(entry);
+        }
+      },
+      verdict: function (fx, ctx) {
+        var s = fx.phaseB.snapshot || {};
+        var evidence = 'F05 childCanary=' + (s.childCanary ? 1 : 0) + ' parentDelay=' + (s.parentDelay || 0) + 'ms';
+        if (!s.childCanary) {
+          return { verdict: 'NOT DETECTED', evidence, note: 'The child canary was not detected; independence was not exercised.' };
+        }
+        return { verdict: 'PASS', evidence, note: 'The child detected from its own boot canary before any parent command; the parent delay was 1200 ms.' };
+      }
+    }
+  ]);
+})();
+</script>
+
+</body>
+</html>

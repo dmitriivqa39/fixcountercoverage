@@ -1,0 +1,910 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CssHitsCounter lab — forms, selection, focus</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="assets/lab.css?v=2">
+</head>
+<body data-lab-page="forms">
+
+<div class="banner err" id="file-banner" hidden>
+  <strong>Opened over file://.</strong> The AdGuard content script does not run on
+  <code>file:</code> pages; every scenario will report NOT DETECTED. Serve the folder:
+  <code>python -m http.server 8000</code>, then open
+  <code>http://localhost:8000/csshits-forms.html</code>.
+</div>
+<noscript>
+  <div class="banner warn">
+    This lab needs JavaScript: it builds the fixtures, runs the passive suite, and renders
+    the verdicts.
+  </div>
+</noscript>
+
+<div class="container">
+
+  <header class="page-head">
+    <h1>Forms, selection, focus</h1>
+    <p class="lede">
+      What the counter's temporary reinsertion of removed form controls does to selection,
+      focus, values, and radio/checkbox state. Phase A records the browser's own detach and
+      reinsert; Phase B is the measured run.
+    </p>
+    <p class="url-line">
+      <span class="badge off" id="publish-badge">not published</span>
+      Results publish to <code>localStorage</code> on this origin after a run.
+      Add the rules below, <strong>reload</strong>, then run once.
+    </p>
+  </header>
+
+  <section class="card" aria-labelledby="status-title">
+    <h2 id="status-title">Counter status</h2>
+    <div class="row">
+      <span class="label">Page raw canary</span>
+      <span class="value"><span class="badge warn" id="canary-badge">checking</span></span>
+    </div>
+    <div class="row">
+      <span class="label">External insertions observed</span>
+      <span class="value mono" id="ext-count">0</span>
+    </div>
+    <div class="row">
+      <span class="label">Last event</span>
+      <span class="value mono" id="last-event">—</span>
+    </div>
+    <p class="sub mono" id="canary-via">no external reinsertion observed</p>
+  </section>
+
+  <section class="card" aria-labelledby="prereq-title">
+    <h2 id="prereq-title">Before you run</h2>
+    <p>
+      Enable <strong>“Help develop AdGuard filters”</strong> (Options → General →
+      Miscellaneous; older builds: “Collect hits statistics”) or keep the Filtering Log open.
+      Add this page's user rules, then <strong>reload</strong>. One passive run per page load.
+    </p>
+    <p class="sub">
+      Full prerequisites: <a href="index.html#prereq-title">hub → Prerequisites</a>.
+    </p>
+  </section>
+
+  <section class="card" aria-labelledby="suite-title">
+    <h2 id="suite-title">S01–S08, S27, S28, S31</h2>
+    <p class="sub">
+      Selection and focus scenarios run alone; S05 and S08 share a wave. Approx. 16 s.
+    </p>
+    <div class="controls">
+      <button type="button" id="run-suite">Run all</button>
+      <button class="ghost" type="button" id="stop-suite" disabled>Stop</button>
+      <button class="ghost" type="button" id="copy-page-json">Copy page report</button>
+      <button class="ghost" type="button" id="reload-page">Reload page</button>
+    </div>
+    <div class="progress-wrap">
+      <progress id="suite-progress" max="1" value="0">0 / 0</progress>
+      <span id="progress-text">0 / 0</span>
+      <span class="sub" id="run-hint">One passive run per page load; reload between runs.</span>
+    </div>
+    <p class="headline off" id="page-verdict">No results yet.</p>
+    <p class="sub" id="page-counts">0 total</p>
+    <div id="scenarios"></div>
+    <details id="event-log">
+      <summary>Event log (newest first, fixed 200-row pool)</summary>
+      <ol class="log" id="log-pool"></ol>
+    </details>
+  </section>
+
+  <section class="card" aria-labelledby="rules-title">
+    <h2 id="rules-title">Rules for this page</h2>
+    <p>
+      Add to <strong>AdGuard → Filters → User rules</strong>, one per line, save, reload.
+      <code>HOST</code> is this page's hostname: <code id="rule-host">localhost</code>.
+      Copy buttons emit the real hostname.
+    </p>
+    <div id="rules-groups"></div>
+  </section>
+
+  <section class="card" aria-labelledby="report-title">
+    <h2 id="report-title">Page report JSON</h2>
+    <p class="sub" id="copy-status">Copy the report with the button above.</p>
+    <pre id="copy-fallback" hidden></pre>
+    <details>
+      <summary>Current page payload</summary>
+      <pre id="page-json-pre">{}</pre>
+    </details>
+  </section>
+
+  <footer>
+    <p>
+      CssHitsCounter lab · forms page · static, no build, no external requests.
+      <a href="index.html">← Hub</a> ·
+      next: <a href="csshits-css.html">CSS side effects and top layer</a>
+    </p>
+  </footer>
+
+</div>
+
+<script src="assets/lab.js?v=2"></script>
+<script>
+(function () {
+  'use strict';
+
+  var csshc = window.__csshc;
+  var selectOf = new WeakMap();
+  var radioPair = new WeakMap();
+  var fieldOf = new WeakMap();
+  var changeCounters = new WeakMap();
+  var focusCounters = new WeakMap();
+  var built = {};
+  var ruleCache = {};
+
+  function rulePresent(ctx, node) {
+    if (!node) { return false; }
+    return ctx.marker(node) !== '' || ctx.display(node) === 'none';
+  }
+
+  function remember(defId, role, node) {
+    built[defId + ':' + role] = node;
+  }
+
+  function addSelect(host, role, options, selectedValue, baitClass) {
+    var select = document.createElement('select');
+    select.className = 'csshc-select';
+    for (var i = 0; i < options.length; i++) {
+      var option = document.createElement('option');
+      option.value = options[i].value;
+      option.textContent = options[i].label;
+      if (options[i].selectedAttr) { option.setAttribute('selected', ''); }
+      if (baitClass && options[i].value === selectedValue) { option.className = baitClass; }
+      select.appendChild(option);
+    }
+    return select;
+  }
+
+  function watchChanges(select, ctx) {
+    var counter = { count: 0 };
+    select.addEventListener('change', function () { counter.count++; }, { signal: ctx.abortSignal });
+    changeCounters.set(select, counter);
+    return counter;
+  }
+
+  function changeCount(select) {
+    var c = changeCounters.get(select);
+    return c ? c.count : 0;
+  }
+
+  function selectionEvidence(prefix, fx) {
+    var b = fx.phaseB;
+    return prefix + ' ext=' + (b.external || 0) +
+      ' idx ' + (b.baseline ? b.baseline.index : '?') + '→' + (b.snapshot ? b.snapshot.index : '?') +
+      ' val "' + (b.baseline ? b.baseline.value : '?') + '"→"' + (b.snapshot ? b.snapshot.value : '?') + '"';
+  }
+
+  function selectSnapshot(ctx, node) {
+    var select = selectOf.get(node);
+    if (!select) { return {}; }
+    var state = ctx.selectionState(select);
+    state.change = changeCount(select);
+    state.baitSelected = !!node.selected;
+    return state;
+  }
+
+  function attachSelect(ctx, role, spec) {
+    var select = addSelect(ctx.slot(role), role, spec.options, spec.bait, spec.baitClass);
+    if (spec.setup) { spec.setup(select); }
+    watchChanges(select, ctx);
+    var bait = null;
+    for (var i = 0; i < select.options.length; i++) {
+      if (select.options[i].className === spec.baitClass) { bait = select.options[i]; }
+    }
+    if (!bait) { throw new Error('bait option not found'); }
+    selectOf.set(bait, select);
+    ctx.attach(ctx.slot(role), select, null, role);
+    return bait;
+  }
+
+  var placeholderOf = new WeakMap();
+
+  function makePlaceholderSelect(ctx, role, cls, mode) {
+    var select = document.createElement('select');
+    select.className = 'csshc-select';
+    var placeholder = document.createElement('option');
+    placeholder.value = 'loading';
+    placeholder.textContent = 'Loading…';
+    placeholder.setAttribute('selected', '');
+    placeholder.className = cls;
+    select.appendChild(placeholder);
+    ctx.attach(ctx.slot(role), select, null, role);
+    selectOf.set(placeholder, select);
+    watchChanges(select, ctx);
+
+    var probe = document.createElement('span');
+    probe.className = cls + ' csshc-rule-probe';
+    probe.setAttribute('aria-hidden', 'true');
+    ctx.attach(ctx.slot(role), probe, null, role);
+
+    var info = {
+      select: select, ph: placeholder, mode: mode,
+      ruleProbe: probe, rule: rulePresent(ctx, probe)
+    };
+    placeholderOf.set(placeholder, info);
+    return info;
+  }
+
+  function fillRealOptions(info) {
+    var select = info.select;
+    var options = [];
+    var values = ['a', 'b', 'c', 'd'];
+    for (var i = 0; i < values.length; i++) {
+      var option = document.createElement('option');
+      option.value = values[i];
+      option.textContent = values[i].toUpperCase();
+      if (i === 2 && info.mode === 'attr') { option.setAttribute('selected', ''); }
+      select.appendChild(option);
+      options.push(option);
+    }
+    if (info.mode === 'idl') { options[2].selected = true; }
+    if (info.mode === 'plain') { select.value = 'c'; }
+    return options;
+  }
+
+  function selectSnapshotOf(ctx, info) {
+    return selectSnapshot(ctx, info.ph);
+  }
+
+  csshc.defineAll([
+    {
+      id: 'S01', kind: 'filtered', title: 'Placeholder reinsertion wipes the new selection',
+      expect: 'The page removes “Loading…”, appends A–D and selects C. A counter-like placeholder reinsertion/removal leaves A selected (idx 0) instead of C (idx 2).',
+      needsRule: ['.csshc-opt'], windowMs: 1200,
+      phaseA: async function (ctx, result) {
+        var info = makePlaceholderSelect(ctx, 'A', 'csshc-opt', 'idl');
+        built['S01:A'] = info.ph;
+        built['S01:probe'] = info.ruleProbe;
+        result.phaseA.baseline = selectSnapshotOf(ctx, info);
+        ctx.detach(info.ph, 'A');
+        fillRealOptions(info);
+        result.phaseA.pre = selectSnapshotOf(ctx, info);
+        ctx.attach(info.select, info.ph, info.select.firstChild, 'A');
+        result.phaseA.during = selectSnapshotOf(ctx, info);
+        ctx.detach(info.ph, 'A');
+        result.phaseA.after = selectSnapshotOf(ctx, info);
+        result.phaseA.status = 'done';
+        result.phaseA.ruleOk = info.rule;
+        result.phaseA.note = 'counter-like: placeholder removed, real options appended, placeholder reinserted at position 0 and removed again';
+        ctx.log('PHASE_A', 'placeholder inserted → selected index ' + result.phaseA.during.index +
+          ', removed → ' + result.phaseA.after.index);
+      },
+      build: function (ctx, role) {
+        var info = makePlaceholderSelect(ctx, role, 'csshc-opt', 'idl');
+        remember('S01', role, info.ph);
+        return { node: info.ph, attached: true };
+      },
+      afterDetach: function (ctx, role, node) {
+        var info = placeholderOf.get(node);
+        if (info) { fillRealOptions(info); }
+      },
+      snapshot: function (ctx, node) { return selectSnapshot(ctx, node); },
+      verdict: function (fx, ctx) {
+        var ext = fx.phaseB.external || 0;
+        var a = fx.phaseA || {};
+        var pre = fx.phaseB.afterDetach || {};
+        var final = fx.phaseB.snapshot || {};
+        var info = placeholderOf.get(built['S01:B']);
+        var ruleOk = !!(a.ruleOk || (info && info.rule) ||
+          (built['S01:probe'] && rulePresent(ctx, built['S01:probe'])));
+        var aSeq = 'A pre idx=' + (a.pre ? a.pre.index : '?') +
+          ' → during idx=' + (a.during ? a.during.index : '?') +
+          ' → after idx=' + (a.after ? a.after.index : '?') +
+          ' (during="' + (a.during ? a.during.value : '?') + '", after="' + (a.after ? a.after.value : '?') + '")';
+        var evidence = 'S01 ' + aSeq + '; Phase B ext=' + ext + ' pre idx=' + pre.index +
+          ' ("' + pre.value + '") → final idx=' + final.index + ' ("' + final.value + '") change=' +
+          (final.change || 0);
+        if (!ctx.detected()) {
+          return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A already shows the counter-like placeholder insert+remove wiping C.' };
+        }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the placeholder.' }; }
+        if (!ruleOk) { return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-opt, reload, and run again.' }; }
+        if (pre.index === 2 && final.index === 0 && (final.change || 0) === 0) {
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'The counter reinserted “Loading…” and removed it again; the page’s selected C (idx 2) ended at A (idx 0), with no change event.'
+          };
+        }
+        if (pre.index === 2 && final.index === 2) {
+          return { verdict: 'PASS', evidence, note: 'The page’s selected C survived the probe window.' };
+        }
+        return { verdict: 'VERIFY', evidence, note: 'Unexpected selection sequence; see the pre/final snapshots.' };
+      }
+    },
+
+    {
+      id: 'S02', kind: 'filtered', title: 'Multiple select, unselected option removed',
+      expect: 'Removing an unselected option keeps the A and C selections.',
+      needsRule: ['.csshc-multi-opt'], windowMs: 1200, phaseA: 'sync',
+      build: function (ctx, role) {
+        var bait = attachSelect(ctx, role, {
+          options: [
+            { value: 'a', label: 'A', selectedAttr: true },
+            { value: 'b', label: 'B' },
+            { value: 'c', label: 'C', selectedAttr: true }
+          ],
+          bait: 'b', baitClass: 'csshc-multi-opt',
+          setup: function (select) {
+            select.multiple = true;
+            select.options[0].selected = true;
+            select.options[2].selected = true;
+            select.options[1].selected = false;
+          }
+        });
+        remember('S02', role, bait);
+        return { node: bait, attached: true };
+      },
+      snapshot: function (ctx, node) { return selectSnapshot(ctx, node); },
+      verdict: function (fx, ctx) {
+        var ext = fx.phaseB.external || 0;
+        var before = fx.phaseB.baseline || {};
+        var afterDetach = fx.phaseB.afterDetach || {};
+        var final = fx.phaseB.snapshot || {};
+        var evidence = 'S02 ext=' + ext + ' sel=[' + (before.selected || []).join(',') + ']→[' +
+          (final.selected || []).join(',') + '] change=' + (final.change || 0);
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the bait.' }; }
+        if (!rulePresent(ctx, built['S02:A'])) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-multi-opt, reload, and run again.' };
+        }
+        if ((afterDetach.selected || []).join(',') !== (final.selected || []).join(',')) {
+          return { verdict: 'FAIL', evidence, note: 'A or C lost selectedness after the counter’s reinsertion.' };
+        }
+        return { verdict: 'PASS', evidence, note: 'Selections A,C survived the page’s removal and the probe.' };
+      }
+    },
+
+    {
+      id: 'S03', kind: 'filtered', title: 'Optgroup containing the selected option',
+      expect: 'Removing an optgroup root with a selected option does not lose the page’s state unexpectedly.',
+      needsRule: ['.csshc-optgroup'], windowMs: 1200, phaseA: 'sync',
+      build: function (ctx, role) {
+        var select = document.createElement('select');
+        select.className = 'csshc-select';
+        var a = document.createElement('option'); a.value = 'a'; a.textContent = 'A';
+        var b = document.createElement('option'); b.value = 'b'; b.textContent = 'B';
+        var group = document.createElement('optgroup');
+        group.label = 'Group';
+        group.className = 'csshc-optgroup';
+        var x = document.createElement('option'); x.value = 'x'; x.textContent = 'X'; x.setAttribute('selected', '');
+        group.appendChild(x);
+        select.appendChild(a); select.appendChild(b); select.appendChild(group);
+        ctx.attach(ctx.slot(role), select, null, role);
+        selectOf.set(group, select);
+        watchChanges(select, ctx);
+        remember('S03', role, group);
+        return { node: group, attached: true };
+      },
+      snapshot: function (ctx, node) {
+        var select = selectOf.get(node);
+        var state = select ? ctx.selectionState(select) : {};
+        state.groups = select ? select.querySelectorAll('optgroup').length : 0;
+        state.detachedXSelected = !!(node.querySelector('option') && node.querySelector('option').selected);
+        state.change = select ? changeCount(select) : 0;
+        return state;
+      },
+      verdict: function (fx, ctx) {
+        var ext = fx.phaseB.external || 0;
+        var b = fx.phaseB.baseline || {};
+        var after = fx.phaseB.afterDetach || {};
+        var final = fx.phaseB.snapshot || {};
+        var a = fx.phaseA || {};
+        var evidence = 'S03 ext=' + ext + ' idx ' + (b.index) + '→' + (final.index) + ' val "' + (b.value) + '"→"' +
+          (final.value) + '" groups=' + (final.groups || 0) + '; A "' + (a.baseline ? a.baseline.value : '?') + '"→"' +
+          (a.snapshot ? a.snapshot.value : '?') + '"';
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the optgroup.' }; }
+        if (!rulePresent(ctx, built['S03:A'])) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-optgroup, reload, and run again.' };
+        }
+        if (after.index !== final.index || after.value !== final.value) {
+          return { verdict: 'FAIL', evidence, note: 'The select changed after the counter’s reinsertion of the optgroup.' };
+        }
+        return { verdict: 'PASS', evidence, note: 'The page’s own removal is the only change; Phase A records the browser behaviour.' };
+      }
+    },
+
+    {
+      id: 'S04', kind: 'filtered', title: 'Radio group with a checked attribute',
+      expect: 'r1 carries the checked attribute, r2 is checked via IDL. Removing r1 should not uncheck r2.',
+      needsRule: ['.csshc-radio'], windowMs: 1200, phaseA: 'sync',
+      build: function (ctx, role) {
+        var group = document.createElement('div');
+        group.className = 'csshc-radio-group';
+        var r1 = document.createElement('input');
+        r1.type = 'radio'; r1.name = 's04-' + role; r1.className = 'csshc-radio';
+        r1.setAttribute('checked', '');
+        var r2 = document.createElement('input');
+        r2.type = 'radio'; r2.name = 's04-' + role;
+        group.appendChild(r1); group.appendChild(r2);
+        ctx.attach(ctx.slot(role), group, null, role);
+        r2.checked = true;
+        selectOf.set(r1, group);
+        radioPair.set(r1, r2);
+        remember('S04', role, r1);
+        return { node: r1, attached: true };
+      },
+      snapshot: function (ctx, node, result, where) {
+        var group = selectOf.get(node);
+        var r2 = radioPair.get(node);
+        return {
+          checked: [!!node.checked, !!(r2 && r2.checked)],
+          groupCount: group ? group.querySelectorAll('input[type=radio]').length : 0,
+          r1Attr: node.hasAttribute('checked')
+        };
+      },
+      verdict: function (fx, ctx) {
+        var ext = fx.phaseB.external || 0;
+        var before = fx.phaseB.baseline || {};
+        var after = fx.phaseB.afterDetach || {};
+        var final = fx.phaseB.snapshot || {};
+        var a = fx.phaseA || {};
+        var evidence = 'S04 ext=' + ext + ' checked=[' + (before.checked || []).join(',') + ']→[' +
+          (final.checked || []).join(',') + '] change=0; A [' + (a.baseline ? a.baseline.checked.join(',') : '?') +
+          ']→[' + (a.snapshot ? a.snapshot.checked.join(',') : '?') + ']';
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the radio engine baseline is still recorded.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of r1.' }; }
+        if (!rulePresent(ctx, built['S04:A'])) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-radio, reload, and run again.' };
+        }
+        if (after.checked && final.checked && after.checked[1] !== final.checked[1]) {
+          return { verdict: 'FAIL', evidence, note: 'r2 lost checkedness after the counter reinserted r1 with its checked attribute.' };
+        }
+        return {
+          verdict: 'VERIFY', evidence,
+          note: 'r2 stayed checked in this run; the radios are engine-dependent, so the claim remains unsettled.'
+        };
+      }
+    },
+
+    {
+      id: 'S05', kind: 'filtered', title: 'Checked checkbox removed',
+      expect: 'A detached checked checkbox keeps checked=true and indeterminate unchanged.',
+      needsRule: ['.csshc-check'], windowMs: 1000, phaseA: 'sync',
+      build: function (ctx, role) {
+        var input = document.createElement('input');
+        input.type = 'checkbox';
+        input.className = 'csshc-check';
+        input.setAttribute('checked', '');
+        input.indeterminate = true;
+        remember('S05', role, input);
+        return input;
+      },
+      snapshot: function (ctx, node) {
+        return { checked: !!node.checked, indeterminate: !!node.indeterminate };
+      },
+      verdict: function (fx, ctx) {
+        var ext = fx.phaseB.external || 0;
+        var before = fx.phaseB.baseline || {};
+        var after = fx.phaseB.afterDetach || {};
+        var final = fx.phaseB.snapshot || {};
+        var evidence = 'S05 ext=' + ext + ' checked ' + before.checked + '→' + final.checked +
+          ' indeterminate ' + before.indeterminate + '→' + final.indeterminate;
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the checkbox.' }; }
+        if (!rulePresent(ctx, built['S05:A'])) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-check, reload, and run again.' };
+        }
+        if (after.checked !== final.checked || after.indeterminate !== final.indeterminate) {
+          return { verdict: 'FAIL', evidence, note: 'Checkbox state changed after the probe.' };
+        }
+        return { verdict: 'PASS', evidence, note: 'Checkedness and indeterminate state survived.' };
+      }
+    },
+
+    {
+      id: 'S06', kind: 'filtered', title: 'Filtered autofocus input does not steal focus',
+      expect: 'A visible field keeps focus when the filtered autofocus bait is reinserted.',
+      needsRule: ['.csshc-autofocus'], windowMs: 1200, phaseA: 'sync', exclusive: true,
+      build: function (ctx, role) {
+        var wrap = document.createElement('div');
+        wrap.className = 'csshc-fieldwrap';
+        var field = document.createElement('input');
+        field.type = 'text';
+        field.className = 'csshc-field';
+        field.value = 'focused field';
+        var bait = document.createElement('input');
+        bait.type = 'text';
+        bait.className = 'csshc-autofocus';
+        bait.setAttribute('autofocus', '');
+        wrap.appendChild(field); wrap.appendChild(bait);
+        ctx.attach(ctx.slot(role), wrap, null, role);
+        fieldOf.set(bait, field);
+        remember('S06', role, bait);
+        return { node: bait, attached: true };
+      },
+      setup: function (ctx, role, node) {
+        var field = fieldOf.get(node);
+        if (field) { field.focus(); }
+      },
+      events: function () { return { types: ['focusin', 'focusout'], target: document }; },
+      snapshot: function (ctx, node) {
+        var field = fieldOf.get(node);
+        var state = ctx.focusState(field);
+        state.baitFocused = document.activeElement === node;
+        state.fieldFocused = !!field && document.activeElement === field;
+        return state;
+      },
+      verdict: function (fx, ctx) {
+        var ext = fx.phaseB.external || 0;
+        var final = fx.phaseB.snapshot || {};
+        var a = fx.phaseA || {};
+        var evidence = 'S06 ext=' + ext + ' active=' + (final.fieldFocused ? 'field' : final.baitFocused ? 'bait' : 'other') +
+          ' bait=' + final.baitFocused + '; A ' + (a.snapshot ? (a.snapshot.fieldFocused ? 'field' : 'other') : 'n/a');
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the visible field is still focused by the page.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the autofocus bait.' }; }
+        if (!rulePresent(ctx, built['S06:A'])) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-autofocus, reload, and run again.' };
+        }
+        if (final.baitFocused) {
+          return { verdict: 'FAIL', evidence, note: 'The filtered bait stole focus from the field.' };
+        }
+        if (final.fieldFocused) {
+          return { verdict: 'PASS', evidence, note: 'The visible field kept focus.' };
+        }
+        return { verdict: 'VERIFY', evidence, note: 'Focus moved away without the bait receiving it; not attributable to the probe.' };
+      }
+    },
+
+    {
+      id: 'S07', kind: 'filtered', title: 'Text input value and selection',
+      expect: 'Value and selection survive; focus loss from the page’s own removal is not attributed.',
+      needsRule: ['.csshc-input'], windowMs: 1000, phaseA: 'sync', exclusive: true,
+      build: function (ctx, role) {
+        var input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'csshc-input';
+        input.value = 'abcdef';
+        remember('S07', role, input);
+        return input;
+      },
+      setup: function (ctx, role, node) {
+        node.value = 'abcdef';
+        node.focus();
+        try { node.setSelectionRange(2, 5); } catch (err) { /* type does not support selection */ }
+      },
+      snapshot: function (ctx, node) {
+        var state = ctx.focusState(node);
+        state.value = node.value;
+        state.selectionStart = node.selectionStart;
+        state.selectionEnd = node.selectionEnd;
+        return state;
+      },
+      verdict: function (fx, ctx) {
+        var ext = fx.phaseB.external || 0;
+        var before = fx.phaseB.baseline || {};
+        var after = fx.phaseB.afterDetach || {};
+        var final = fx.phaseB.snapshot || {};
+        var a = fx.phaseA || {};
+        var evidence = 'S07 ext=' + ext + ' val "' + before.value + '"→"' + final.value + '" sel ' +
+          before.selectionStart + '-' + before.selectionEnd + '→' + final.selectionStart + '-' + final.selectionEnd +
+          '; A ' + (a.snapshot ? a.snapshot.selectionStart + '-' + a.snapshot.selectionEnd : 'n/a');
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the input.' }; }
+        if (!rulePresent(ctx, built['S07:A'])) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-input, reload, and run again.' };
+        }
+        if (after.value !== final.value || after.selectionStart !== final.selectionStart ||
+          after.selectionEnd !== final.selectionEnd) {
+          return { verdict: 'FAIL', evidence, note: 'Value or selection changed after the probe.' };
+        }
+        return { verdict: 'PASS', evidence, note: 'Value and selection match the page’s own removal state; focus loss is not attributed.' };
+      }
+    },
+
+    {
+      id: 'S08', kind: 'filtered', title: 'Textarea value, selection and scroll',
+      expect: 'Value, default value and selection survive; scroll on a detached textarea is not a counter claim.',
+      needsRule: ['.csshc-textarea'], windowMs: 1000, phaseA: 'sync',
+      build: function (ctx, role) {
+        var area = document.createElement('textarea');
+        area.className = 'csshc-textarea';
+        area.rows = 4;
+        area.value = 'line one\nline two\nline three\nline four';
+        remember('S08', role, area);
+        return area;
+      },
+      setup: function (ctx, role, node) {
+        node.value = 'line one\nline two\nline three\nline four';
+        try { node.setSelectionRange(10, 20); } catch (err) { /* ignore */ }
+        node.scrollTop = 18;
+      },
+      snapshot: function (ctx, node) {
+        return {
+          valueLength: node.value.length,
+          defaultValueLength: node.defaultValue.length,
+          selectionStart: node.selectionStart,
+          selectionEnd: node.selectionEnd,
+          scrollTop: node.scrollTop
+        };
+      },
+      verdict: function (fx, ctx) {
+        var ext = fx.phaseB.external || 0;
+        var before = fx.phaseB.baseline || {};
+        var after = fx.phaseB.afterDetach || {};
+        var final = fx.phaseB.snapshot || {};
+        var a = fx.phaseA || {};
+        var evidence = 'S08 ext=' + ext + ' len=' + before.valueLength + '→' + final.valueLength +
+          ' scroll=' + before.scrollTop + '→' + final.scrollTop + '; A scroll=' +
+          (a.snapshot ? a.snapshot.scrollTop : 'n/a');
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the textarea.' }; }
+        if (!rulePresent(ctx, built['S08:A'])) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-textarea, reload, and run again.' };
+        }
+        if (after.valueLength !== final.valueLength || after.selectionStart !== final.selectionStart ||
+          after.selectionEnd !== final.selectionEnd) {
+          return { verdict: 'FAIL', evidence, note: 'Textarea value or selection changed after the probe.' };
+        }
+        return { verdict: 'PASS', evidence, note: 'Value and selection match the page’s own removal state; scroll on a detached control is not attributed.' };
+      }
+    },
+
+    {
+      id: 'S27', kind: 'filtered', title: 'Placeholder wipe by selectedness form',
+      expect: 'The placeholder insert+remove is applied to attribute-, IDL- and select.value-selected C; the matrix records which form the browser wipes.',
+      needsRule: ['.csshc-opt-attr', '.csshc-opt-idl', '.csshc-opt-plain'], windowMs: 2500, phaseA: 'none',
+      build: function () { return null; },
+      run: async function (ctx, result) {
+        var cases = [
+          { key: 'attr', cls: 'csshc-opt-attr' },
+          { key: 'idl', cls: 'csshc-opt-idl' },
+          { key: 'plain', cls: 'csshc-opt-plain' }
+        ];
+        var aInfos = {};
+        var bInfos = {};
+
+        result.phaseA.status = 'running';
+        result.phaseA.matrix = {};
+        for (var ai = 0; ai < cases.length; ai++) {
+          var ac = cases[ai];
+          var aInfo = makePlaceholderSelect(ctx, 'A', ac.cls, ac.key);
+          aInfos[ac.key] = aInfo;
+          built['S27A:' + ac.key] = aInfo.ph;
+          built['S27P:' + ac.key] = aInfo.ruleProbe;
+          ctx.detach(aInfo.ph, 'A');
+          fillRealOptions(aInfo);
+          var preA = selectSnapshotOf(ctx, aInfo);
+          ctx.attach(aInfo.select, aInfo.ph, aInfo.select.firstChild, 'A');
+          var duringA = selectSnapshotOf(ctx, aInfo);
+          ctx.detach(aInfo.ph, 'A');
+          var afterA = selectSnapshotOf(ctx, aInfo);
+          result.phaseA.matrix[ac.key] = { pre: preA, during: duringA, after: afterA };
+        }
+        result.phaseA.status = 'done';
+        result.phaseA.note = 'counter-like placeholder insert+remove for each selectedness form';
+
+        result.phaseB.status = 'running';
+        result.phaseB.baseline = {};
+        result.phaseB.afterDetach = {};
+        result.phaseB.snapshot = {};
+        for (var bi = 0; bi < cases.length; bi++) {
+          var bc = cases[bi];
+          var bInfo = makePlaceholderSelect(ctx, 'B', bc.cls, bc.key);
+          bInfos[bc.key] = bInfo;
+          built['S27B:' + bc.key] = bInfo.ph;
+          result.phaseB.baseline[bc.key] = selectSnapshotOf(ctx, bInfo);
+        }
+        for (var di = 0; di < cases.length; di++) {
+          ctx.detach(bInfos[cases[di].key].ph, 'B');
+        }
+        for (var ei = 0; ei < cases.length; ei++) {
+          var ec = cases[ei];
+          fillRealOptions(bInfos[ec.key]);
+          result.phaseB.afterDetach[ec.key] = selectSnapshotOf(ctx, bInfos[ec.key]);
+        }
+        var timing = await ctx.window(2500);
+        result.phaseB.status = 'done';
+        result.phaseB.elapsedMs = timing.elapsedMs;
+        result.phaseB.windowMs = 2500;
+        result.phaseB.external = 0;
+        for (var fi = 0; fi < cases.length; fi++) {
+          var fc = cases[fi];
+          result.phaseB.snapshot[fc.key] = selectSnapshotOf(ctx, bInfos[fc.key]);
+          result.phaseB.external += ctx.insertionRecords(bInfos[fc.key].ph).length;
+        }
+        result.phaseB.insertions = result.phaseB.external;
+        result.phaseB.controlExternal = 0;
+        result.phaseB.ruleOk = {};
+        result.phaseB.ruleOk.attr = aInfos.attr.rule || rulePresent(ctx, built['S27P:attr']);
+        result.phaseB.ruleOk.idl = aInfos.idl.rule || rulePresent(ctx, built['S27P:idl']);
+        result.phaseB.ruleOk.plain = aInfos.plain.rule || rulePresent(ctx, built['S27P:plain']);
+        ctx.log('SNAPSHOT', 'S27 placeholder matrix after ' + timing.elapsedMs + ' ms; external=' + result.phaseB.external);
+      },
+      verdict: function (fx, ctx) {
+        var b = fx.phaseB || {};
+        var a = fx.phaseA || {};
+        var ext = b.external || 0;
+        var matrix = a.matrix || {};
+        var pre = b.afterDetach || {};
+        var final = b.snapshot || {};
+        var get = function (map, key, field) { return map && map[key] ? map[key][field] : '?'; };
+        var aIdx = function (key, phase) {
+          var entry = matrix[key];
+          return entry && entry[phase] ? entry[phase].index : '?';
+        };
+        var evidence = 'S27 A ' +
+          'attr ' + aIdx('attr', 'pre') + '→' + aIdx('attr', 'during') + '→' + aIdx('attr', 'after') +
+          '; idl ' + aIdx('idl', 'pre') + '→' + aIdx('idl', 'during') + '→' + aIdx('idl', 'after') +
+          '; plain ' + aIdx('plain', 'pre') + '→' + aIdx('plain', 'during') + '→' + aIdx('plain', 'after') +
+          '; B ext=' + ext +
+          ' attr ' + get(pre, 'attr', 'index') + '→' + get(final, 'attr', 'index') +
+          '; idl ' + get(pre, 'idl', 'index') + '→' + get(final, 'idl', 'index') +
+          '; plain ' + get(pre, 'plain', 'index') + '→' + get(final, 'plain', 'index') +
+          ' change=' + ((get(final, 'attr', 'change') || 0) + (get(final, 'idl', 'change') || 0) + (get(final, 'plain', 'change') || 0));
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A already shows the placeholder wipe for each form.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external placeholder reinsertion in any matrix case.' }; }
+        var ruleOk = b.ruleOk || {};
+        if (!ruleOk.attr || !ruleOk.idl || !ruleOk.plain) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add all three S27 placeholder rules, reload, and run again.' };
+        }
+        var lost = function (key) {
+          var p = pre[key]; var f = final[key];
+          return !!(p && f && p.index === 2 && f.index === 0);
+        };
+        var attrLost = lost('attr');
+        var idlLost = lost('idl');
+        var plainLost = lost('plain');
+        if (attrLost) {
+          return { verdict: 'FAIL', evidence, note: 'The attribute-selected form was wiped by the placeholder reinsertion/removal.' };
+        }
+        if (idlLost || plainLost) {
+          return { verdict: 'VERIFY', evidence, note: 'The placeholder changed a non-attribute selectedness form; the matrix is unsettled.' };
+        }
+        return { verdict: 'VERIFY', evidence, note: 'IDL/plain selectedness stays engine-dependent; the matrix is recorded.' };
+      }
+    },
+
+    {
+      id: 'S28', kind: 'unfiltered', title: 'Unfiltered autofocus input (bug hunt)',
+      expect: 'The reachable focus case: a visible autofocus bait is reinserted while a field is focused.',
+      windowMs: 1500, phaseA: 'sync', exclusive: true,
+      build: function (ctx, role) {
+        var wrap = document.createElement('div');
+        wrap.className = 'csshc-fieldwrap';
+        var field = document.createElement('input');
+        field.type = 'text';
+        field.className = 'csshc-field';
+        field.value = 'focused field';
+        var bait = document.createElement('input');
+        bait.type = 'text';
+        bait.className = 'csshc-unfiltered-autofocus';
+        bait.setAttribute('autofocus', '');
+        wrap.appendChild(field); wrap.appendChild(bait);
+        ctx.attach(ctx.slot(role), wrap, null, role);
+        fieldOf.set(bait, field);
+        return { node: bait, attached: true };
+      },
+      setup: function (ctx, role, node) {
+        var field = fieldOf.get(node);
+        if (field) { field.focus(); }
+        var focusCounter = { count: 0 };
+        try {
+          node.addEventListener('focusin', function () { focusCounter.count++; }, { signal: ctx.abortSignal });
+        } catch (err) {
+          node.addEventListener('focusin', function () { focusCounter.count++; }, false);
+        }
+        focusCounters.set(node, focusCounter);
+      },
+      events: function () { return { types: ['focusin', 'focusout'], target: document }; },
+      snapshot: function (ctx, node) {
+        var field = fieldOf.get(node);
+        var state = ctx.focusState(field);
+        var focusCounter = focusCounters.get(node);
+        state.baitFocused = document.activeElement === node;
+        state.fieldFocused = !!field && document.activeElement === field;
+        state.baitFocusEvents = focusCounter ? focusCounter.count : 0;
+        return state;
+      },
+      verdict: function (fx, ctx) {
+        var ext = fx.phaseB.external || 0;
+        var final = fx.phaseB.snapshot || {};
+        var a = fx.phaseA || {};
+        var evidence = 'S28 ext=' + ext + ' active=' + (final.fieldFocused ? 'field' : final.baitFocused ? 'bait' : 'other') +
+          ' baitFocus=' + final.baitFocused + ' baitFocusEvents=' + (final.baitFocusEvents || 0) + '; A ' +
+          (a.snapshot ? (a.snapshot.fieldFocused ? 'field' : a.snapshot.baitFocused ? 'bait' : 'other') : 'n/a');
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the visible bait.' }; }
+        if (final.baitFocused || (final.baitFocusEvents || 0) > 0) {
+          return { verdict: 'FAIL', evidence, note: 'The unfiltered autofocus bait received focus, even transiently, during the probe window.' };
+        }
+        return {
+          verdict: 'VERIFY', evidence,
+          note: final.fieldFocused
+            ? 'The field kept focus; programmatic autofocus behaviour remains browser-dependent.'
+            : 'Focus moved away without the bait receiving it; not attributable to the probe.'
+        };
+      }
+    },
+
+    {
+      id: 'S31', kind: 'filtered', title: 'Second removal of the same option',
+      expect: 'The collector probes the first removal once (r1=1) and dedupes the same element on the second removal (r2=0); the hit count needs the Filtering Log.',
+      needsRule: ['.csshc-opt'], windowMs: 2400, phaseA: 'none', exclusive: true,
+      build: function () { return null; },
+      run: async function (ctx, result) {
+        var aSelect = document.createElement('select');
+        aSelect.className = 'csshc-select';
+        var a1 = document.createElement('option'); a1.value = 'a'; a1.textContent = 'A';
+        var a2 = document.createElement('option'); a2.value = 'b'; a2.textContent = 'B';
+        var a3 = document.createElement('option'); a3.value = 'c'; a3.textContent = 'C'; a3.className = 'csshc-opt';
+        a3.setAttribute('selected', '');
+        aSelect.appendChild(a1); aSelect.appendChild(a2); aSelect.appendChild(a3);
+        ctx.attach(ctx.slot('A'), aSelect, null, 'A');
+        result.phaseA.status = 'running';
+        result.phaseA.baseline = ctx.selectionState(aSelect);
+        var ae = ctx.detach(a3, 'A');
+        result.phaseA.afterDetach = ctx.selectionState(aSelect);
+        ctx.attach(ae.target, a3, ae.next, 'A');
+        result.phaseA.snapshot = ctx.selectionState(aSelect);
+        result.phaseA.status = 'done';
+        result.phaseA.note = 'browser baseline; the page reattaches the option in one task';
+        built['S31:A'] = a3;
+
+        var bSelect = document.createElement('select');
+        bSelect.className = 'csshc-select';
+        var b1 = document.createElement('option'); b1.value = 'a'; b1.textContent = 'A';
+        var b2 = document.createElement('option'); b2.value = 'b'; b2.textContent = 'B';
+        var b3 = document.createElement('option'); b3.value = 'c'; b3.textContent = 'C'; b3.className = 'csshc-opt';
+        b3.setAttribute('selected', '');
+        bSelect.appendChild(b1); bSelect.appendChild(b2); bSelect.appendChild(b3);
+        ctx.attach(ctx.slot('B'), bSelect, null, 'B');
+        result.phaseB.status = 'running';
+        result.phaseB.baseline = ctx.selectionState(bSelect);
+
+        var entry1 = ctx.detach(b3, 'B');
+        result.phaseB.afterDetach = ctx.selectionState(bSelect);
+        var t1 = await ctx.window(1200);
+        var r1 = ctx.insertionRecords(b3).length;
+        ctx.ownInsert(entry1.target, b3, entry1.next);
+        var reattachedState = ctx.selectionState(bSelect);
+        await ctx.wait(60);
+        ctx.detach(b3, 'B');
+        var t2 = await ctx.window(1200);
+        var allRecords = ctx.insertionRecords(b3);
+        var r2 = Math.max(0, allRecords.length - r1);
+        result.phaseB.status = 'done';
+        result.phaseB.elapsedMs = t1.elapsedMs + t2.elapsedMs + 60;
+        result.phaseB.windowMs = 2400;
+        result.phaseB.snapshot = ctx.selectionState(bSelect);
+        result.phaseB.snapshot.reattached = reattachedState;
+        result.phaseB.snapshot.rounds = [r1, r2];
+        result.phaseB.external = allRecords.length;
+        result.phaseB.insertions = allRecords.length;
+        result.phaseB.controlExternal = 0;
+        ctx.log('SNAPSHOT', 'S31 round1=' + r1 + ' round2=' + r2);
+      },
+      verdict: function (fx, ctx) {
+        var b = fx.phaseB;
+        var r = (b.snapshot && b.snapshot.rounds) || [0, 0];
+        var r1 = r[0] || 0;
+        var r2 = r[1] || 0;
+        var evidence = 'S31 r1=' + r1 + ' r2=' + r2 + ' idx ' + (b.baseline ? b.baseline.index : '?') +
+          '→' + (b.snapshot ? b.snapshot.index : '?') + ' count=NEEDS-LOG; A ' +
+          (fx.phaseA && fx.phaseA.afterDetach ? fx.phaseA.afterDetach.index : '?') + '→' +
+          (fx.phaseA && fx.phaseA.snapshot ? fx.phaseA.snapshot.index : '?');
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
+        if (!rulePresent(ctx, built['S31:A'])) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-opt, reload, and run again.' };
+        }
+        if (r1 + r2 === 0) { return { verdict: 'NOT DETECTED', evidence, note: 'Neither removal was reinserted.' }; }
+        if (r1 === 1 && r2 === 0) {
+          return {
+            verdict: 'PASS', attribution: 'count: NEEDS-FILTERING-LOG', evidence,
+            note: 'The collector probed the first removal and deduped the same element on the second removal (collectedElements is per element); the hit count itself requires the Filtering Log.'
+          };
+        }
+        return { verdict: 'VERIFY', evidence, note: 'Insertion counts are neither 1/0 nor 0/0; the collector may be retrying or the marker state is not steady.' };
+      }
+    }
+  ]);
+
+})();
+</script>
+
+</body>
+</html>

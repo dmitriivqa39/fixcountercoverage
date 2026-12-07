@@ -1,0 +1,979 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CssHitsCounter lab — DOM structure, guards, ordering</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="assets/lab.css?v=2">
+</head>
+<body data-lab-page="dom">
+
+<div class="banner err" id="file-banner" hidden>
+  <strong>Opened over file://.</strong> The AdGuard content script does not run on
+  <code>file:</code> pages; every scenario will report NOT DETECTED. Serve the folder:
+  <code>python -m http.server 8000</code>, then open
+  <code>http://localhost:8000/csshits-dom.html</code>.
+</div>
+<noscript>
+  <div class="banner warn">
+    This lab needs JavaScript: it builds the fixtures, runs the passive suite, and renders
+    the verdicts.
+  </div>
+</noscript>
+
+<div class="container">
+
+  <header class="page-head">
+    <h1>DOM structure, guards, ordering</h1>
+    <p class="lede">
+      Custom elements, shadow roots, ignored resource tags, table rows, scale, and nested
+      insertion order. Guards need the page canary and a same-task raw control; without both
+      a guard can never pass.
+    </p>
+    <p class="url-line">
+      <span class="badge off" id="publish-badge">not published</span>
+      Results publish to <code>localStorage</code> on this origin after a run.
+      Add the rules below, <strong>reload</strong>, then run once.
+    </p>
+  </header>
+
+  <section class="card" aria-labelledby="status-title">
+    <h2 id="status-title">Counter status</h2>
+    <div class="row">
+      <span class="label">Page raw canary</span>
+      <span class="value"><span class="badge warn" id="canary-badge">checking</span></span>
+    </div>
+    <div class="row">
+      <span class="label">External insertions observed</span>
+      <span class="value mono" id="ext-count">0</span>
+    </div>
+    <div class="row">
+      <span class="label">Last event</span>
+      <span class="value mono" id="last-event">—</span>
+    </div>
+    <p class="sub mono" id="canary-via">no external reinsertion observed</p>
+  </section>
+
+  <section class="card" aria-labelledby="prereq-title">
+    <h2 id="prereq-title">Before you run</h2>
+    <p>
+      Enable <strong>“Help develop AdGuard filters”</strong> (Options → General →
+      Miscellaneous; older builds: “Collect hits statistics”) or keep the Filtering Log open.
+      Add this page's user rules, then <strong>reload</strong>. One passive run per page load.
+    </p>
+    <p class="sub">
+      Full prerequisites: <a href="index.html#prereq-title">hub → Prerequisites</a>.
+    </p>
+  </section>
+
+  <section class="card" aria-labelledby="suite-title">
+    <h2 id="suite-title">S16, S16b, S17–S21, S23–S24, S29, N01–N05</h2>
+    <p class="sub">
+      Guards and nested ordering; S24 is the scale run and runs alone. Approx. 16 s with the
+      counter detected; add up to 3 s for the canary window when it is off.
+    </p>
+    <div class="controls">
+      <button type="button" id="run-suite">Run all</button>
+      <button class="ghost" type="button" id="stop-suite" disabled>Stop</button>
+      <button class="ghost" type="button" id="copy-page-json">Copy page report</button>
+      <button class="ghost" type="button" id="reload-page">Reload page</button>
+    </div>
+    <div class="progress-wrap">
+      <progress id="suite-progress" max="1" value="0">0 / 0</progress>
+      <span id="progress-text">0 / 0</span>
+      <span class="sub" id="run-hint">One passive run per page load; reload between runs.</span>
+    </div>
+    <p class="headline off" id="page-verdict">No results yet.</p>
+    <p class="sub" id="page-counts">0 total</p>
+    <div id="scenarios"></div>
+    <details id="event-log">
+      <summary>Event log (newest first, fixed 200-row pool)</summary>
+      <ol class="log" id="log-pool"></ol>
+    </details>
+  </section>
+
+  <section class="card" aria-labelledby="rules-title">
+    <h2 id="rules-title">Rules for this page</h2>
+    <p>
+      Add to <strong>AdGuard → Filters → User rules</strong>, one per line, save, reload.
+      <code>HOST</code> is this page's hostname: <code id="rule-host">localhost</code>.
+      Copy buttons emit the real hostname.
+    </p>
+    <div id="rules-groups"></div>
+  </section>
+
+  <section class="card" aria-labelledby="report-title">
+    <h2 id="report-title">Page report JSON</h2>
+    <p class="sub" id="copy-status">Copy the report with the button above.</p>
+    <pre id="copy-fallback" hidden></pre>
+    <details>
+      <summary>Current page payload</summary>
+      <pre id="page-json-pre">{}</pre>
+    </details>
+  </section>
+
+  <footer>
+    <p>
+      CssHitsCounter lab · DOM page · static, no build, no external requests.
+      <a href="csshits-css.html">← CSS</a> ·
+      next: <a href="csshits-mechanics.html">Limits, queue, retries</a>
+    </p>
+  </footer>
+
+</div>
+
+<script src="assets/lab.js?v=2"></script>
+<script>
+(function () {
+  'use strict';
+
+  var csshc = window.__csshc;
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+  var built = {};
+  var shadowProbes = new WeakMap();
+  var shadowRoots = new WeakMap();
+  var tableOf = new WeakMap();
+  var slotRecorders = new WeakMap();
+  var counterOf = new WeakMap();
+  var runSeq = 0;
+
+  function rulePresent(ctx, node) {
+    if (!node) { return false; }
+    return ctx.marker(node) !== '' || ctx.display(node) === 'none';
+  }
+
+  function remember(defId, role, node) { built[defId + ':' + role] = node; }
+
+  function datasetNumber(node, key) {
+    var value = node && node.dataset ? node.dataset[key] : '';
+    return Number(value || 0);
+  }
+
+  function firstRecord(ctx, node) {
+    var records = ctx.insertionRecords(node);
+    return records.length ? records[0] : null;
+  }
+
+  function atOf(ctx, node) {
+    var record = firstRecord(ctx, node);
+    return record ? record.at : null;
+  }
+
+  // Custom elements are ignored by the counter because the tag contains a hyphen.
+  if (window.customElements && !customElements.get('x-csshc-probe')) {
+    customElements.define('x-csshc-probe', class extends HTMLElement {
+      connectedCallback() {
+        this.dataset.connects = String((Number(this.dataset.connects) || 0) + 1);
+      }
+      disconnectedCallback() {
+        this.dataset.disconnects = String((Number(this.dataset.disconnects) || 0) + 1);
+      }
+    });
+  }
+  if (window.customElements && !customElements.get('x-csshc-child')) {
+    customElements.define('x-csshc-child', class extends HTMLElement {
+      connectedCallback() {
+        this.dataset.connects = String((Number(this.dataset.connects) || 0) + 1);
+      }
+      disconnectedCallback() {
+        this.dataset.disconnects = String((Number(this.dataset.disconnects) || 0) + 1);
+      }
+    });
+  }
+
+  function makeResources(ctx) {
+    var wrap = document.createElement('div');
+    wrap.className = 'csshc-resources';
+    var img = document.createElement('img');
+    img.className = 'csshc-img';
+    img.alt = '';
+    img.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+    var video = document.createElement('video');
+    video.className = 'csshc-video';
+    video.setAttribute('muted', '');
+    var iframe = document.createElement('iframe');
+    iframe.className = 'csshc-iframe';
+    iframe.setAttribute('title', 'S19 local frame');
+    iframe.srcdoc = '<!doctype html><p>S19</p>';
+    wrap.appendChild(img); wrap.appendChild(video); wrap.appendChild(iframe);
+    return { wrap: wrap, img: img, video: video, iframe: iframe };
+  }
+
+  csshc.defineAll([
+    {
+      id: 'S16', kind: 'guard', title: 'Custom element is never reinserted',
+      expect: 'A removed hyphen tag must not reconnect; the control proves the counter is active.',
+      needsRule: ['.csshc-ce'], windowMs: 1200, phaseA: 'sync',
+      build: function (ctx, role) {
+        var node = document.createElement('x-csshc-probe');
+        node.className = 'csshc-ce';
+        node.textContent = 'S16 probe';
+        remember('S16', role, node);
+        return node;
+      },
+      snapshot: function (ctx, node) {
+        return {
+          connects: datasetNumber(node, 'connects'),
+          disconnects: datasetNumber(node, 'disconnects'),
+          marker: ctx.marker(node)
+        };
+      },
+      verdict: function (fx, ctx) {
+        var ext = ctx.ext('B');
+        var ctl = ctx.ext('ctl');
+        var final = fx.phaseB.snapshot || {};
+        var evidence = 'S16 ext=' + ext + ' ctl=' + ctl + ' connects=' + final.connects;
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the control was not reinserted either.' }; }
+        if (ctl < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'The same-task control was not reinserted; a guard cannot pass.' }; }
+        if (ext > 0 || final.connects > 1) {
+          return { verdict: 'FAIL', evidence, note: 'The custom element was reinserted or reconnected.' };
+        }
+        return { verdict: 'PASS', evidence, note: 'Custom element ignored; control reinserted.' };
+      }
+    },
+
+    {
+      id: 'S16b', kind: 'guard', title: 'Div containing a custom element',
+      expect: 'A restricted-subtree check must keep a div with a hyphen tag from being reinserted.',
+      needsRule: ['.csshc-cediv'], windowMs: 1200, phaseA: 'sync',
+      build: function (ctx, role) {
+        var div = document.createElement('div');
+        div.className = 'csshc-cediv';
+        var child = document.createElement('x-csshc-child');
+        child.textContent = 'child';
+        div.appendChild(child);
+        remember('S16b', role, div);
+        return div;
+      },
+      snapshot: function (ctx, node) {
+        var child = node.querySelector('x-csshc-child');
+        return {
+          connects: child ? datasetNumber(child, 'connects') : 0,
+          disconnects: child ? datasetNumber(child, 'disconnects') : 0,
+          marker: ctx.marker(node)
+        };
+      },
+      verdict: function (fx, ctx) {
+        var ext = ctx.ext('B');
+        var ctl = ctx.ext('ctl');
+        var final = fx.phaseB.snapshot || {};
+        var evidence = 'S16b ext=' + ext + ' ctl=' + ctl + ' connects=' + final.connects;
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the control was not reinserted either.' }; }
+        if (ctl < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'The control was not reinserted; a guard cannot pass.' }; }
+        if (ext > 0 || final.connects > 1) {
+          return { verdict: 'FAIL', evidence, note: 'The div subtree was reinserted and the custom child reconnected.' };
+        }
+        return { verdict: 'PASS', evidence, note: 'Restricted subtree kept the div out; child connected only once.' };
+      }
+    },
+
+    {
+      id: 'S17', kind: 'guard', title: 'Bait inside an open shadow root',
+      expect: 'The probe target is a ShadowRoot; nothing inside the shadow root should be reinserted.',
+      needsRule: [], windowMs: 1200, phaseA: 'none',
+      build: function (ctx, role) {
+        var host = document.createElement('div');
+        host.className = 'csshc-slot-host';
+        host.textContent = 'shadow host';
+        var root = host.attachShadow({ mode: 'open' });
+        var bait = document.createElement('div');
+        bait.className = 'csshc-shadow-bait';
+        bait.textContent = 'inner bait';
+        root.appendChild(bait);
+        ctx.attach(ctx.slot(role), host, null, role);
+        shadowProbes.set(bait, ctx.shadowProbe(root));
+        remember('S17', role, bait);
+        return { node: bait, attached: true };
+      },
+      snapshot: function (ctx, node) {
+        var probe = shadowProbes.get(node);
+        return {
+          shadowMutations: probe ? probe.mutations : 0,
+          shadowAdds: probe ? probe.additions : 0,
+          connected: !!node.isConnected
+        };
+      },
+      verdict: function (fx, ctx) {
+        var ext = ctx.ext('B');
+        var ctl = ctx.ext('ctl');
+        var final = fx.phaseB.snapshot || {};
+        var evidence = 'S17 ext=' + ext + ' ctl=' + ctl + ' shadowMut=' + (final.shadowAdds || 0);
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the control was not reinserted either.' }; }
+        if (ctl < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'The control was not reinserted; a guard cannot pass.' }; }
+        if (ext > 0 || (final.shadowAdds || 0) > 0) {
+          return { verdict: 'FAIL', evidence, note: 'Something was inserted back into the shadow root.' };
+        }
+        return { verdict: 'PASS', evidence, note: 'Shadow root observed directly; nothing was reinserted into it.' };
+      }
+    },
+
+    {
+      id: 'S18', kind: 'filtered', title: 'Shadow host removed',
+      expect: 'The host may be reinserted; its shadow children must stay untouched.',
+      needsRule: ['.csshc-host'], windowMs: 1200, phaseA: 'sync',
+      build: function (ctx, role) {
+        var host = document.createElement('div');
+        host.className = 'csshc-host';
+        var root = host.attachShadow({ mode: 'open' });
+        var child = document.createElement('span');
+        child.textContent = 'shadow child';
+        root.appendChild(child);
+        ctx.attach(ctx.slot(role), host, null, role);
+        shadowRoots.set(host, root);
+        shadowProbes.set(host, ctx.shadowProbe(root));
+        remember('S18', role, host);
+        return host;
+      },
+      snapshot: function (ctx, node) {
+        var probe = shadowProbes.get(node);
+        return {
+          shadowMutations: probe ? probe.mutations : 0,
+          shadowAdds: probe ? probe.additions : 0,
+          sameRoot: shadowRoots.get(node) === node.shadowRoot
+        };
+      },
+      verdict: function (fx, ctx) {
+        var ext = ctx.ext('B');
+        var final = fx.phaseB.snapshot || {};
+        var evidence = 'S18 ext=' + ext + ' shadowMut=' + (final.shadowMutations || 0) + ' sameRoot=' + final.sameRoot;
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the shadow host.' }; }
+        if (!rulePresent(ctx, built['S18:A'])) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-host, reload, and run again.' };
+        }
+        if (!final.sameRoot || (final.shadowAdds || 0) > 0) {
+          return { verdict: 'FAIL', evidence, note: 'The shadow tree changed during the probe.' };
+        }
+        return { verdict: 'PASS', evidence, note: 'Host reinserted; shadow root identity and children stayed intact.' };
+      }
+    },
+
+    {
+      id: 'S19', kind: 'guard', title: 'img / video / iframe guards',
+      expect: 'Ignored resource tags must not be reinserted; the control proves the counter is active.',
+      needsRule: ['.csshc-img', '.csshc-video', '.csshc-iframe'], windowMs: 1200, phaseA: 'none',
+      build: function () { return null; },
+      run: async function (ctx, result) {
+        var a = makeResources(ctx);
+        ctx.attach(ctx.slot('A'), a.wrap, null, 'A');
+        result.phaseA.status = 'running';
+        var aNodes = [a.img, a.video, a.iframe];
+        for (var i = 0; i < aNodes.length; i++) {
+          var entry = ctx.detach(aNodes[i], 'A');
+          ctx.attach(entry.target, aNodes[i], entry.next, 'A');
+        }
+        result.phaseA.snapshot = {
+          img: ctx.marker(a.img), video: ctx.marker(a.video), iframe: ctx.marker(a.iframe),
+          connected: [!!a.img.isConnected, !!a.video.isConnected, !!a.iframe.isConnected]
+        };
+        result.phaseA.status = 'done';
+        result.phaseA.note = 'browser baseline; each resource detached and reinserted in one task';
+        built['S19:A'] = aNodes;
+
+        var b = makeResources(ctx);
+        ctx.attach(ctx.slot('B'), b.wrap, null, 'B');
+        result.phaseB.status = 'running';
+        result.phaseB.baseline = {
+          img: ctx.marker(b.img), video: ctx.marker(b.video), iframe: ctx.marker(b.iframe)
+        };
+        var loads = {
+          img: ctx.events(['load', 'error'], b.img),
+          video: ctx.events(['load', 'error'], b.video),
+          iframe: ctx.events(['load', 'error'], b.iframe)
+        };
+        var bNodes = [b.img, b.video, b.iframe];
+        for (var j = 0; j < bNodes.length; j++) { ctx.detach(bNodes[j], 'B'); }
+        ctx.control();
+        var timing = await ctx.window(1200);
+        result.phaseB.status = 'done';
+        result.phaseB.snapshot = {
+          img: ctx.insertionRecords(b.img).length,
+          video: ctx.insertionRecords(b.video).length,
+          iframe: ctx.insertionRecords(b.iframe).length,
+          loads: {
+            img: loads.img.counts.load || 0,
+            video: loads.video.counts.load || 0,
+            iframe: loads.iframe.counts.load || 0
+          },
+          connected: [!!b.img.isConnected, !!b.video.isConnected, !!b.iframe.isConnected]
+        };
+        loads.img.stop(); loads.video.stop(); loads.iframe.stop();
+        result.phaseB.elapsedMs = timing.elapsedMs;
+        result.phaseB.windowMs = 1200;
+        result.phaseB.external = result.phaseB.snapshot.img + result.phaseB.snapshot.video + result.phaseB.snapshot.iframe;
+        result.phaseB.controlExternal = ctx.ext('ctl');
+        result.phaseB.insertions = result.phaseB.external;
+        ctx.log('SNAPSHOT', 'S19 external=' + result.phaseB.external + ' ctl=' + result.phaseB.controlExternal);
+      },
+      verdict: function (fx, ctx) {
+        var s = fx.phaseB.snapshot || {};
+        var ctl = fx.phaseB.controlExternal || 0;
+        var ext = fx.phaseB.external || 0;
+        var loads = s.loads || {};
+        var evidence = 'S19 ext(img=' + (s.img || 0) + ',video=' + (s.video || 0) + ',iframe=' + (s.iframe || 0) +
+          ') ctl=' + ctl + ' loads=' + ((loads.img || 0) + (loads.video || 0) + (loads.iframe || 0));
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the control was not reinserted either.' }; }
+        if (ctl < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'The same-task control was not reinserted; a guard cannot pass.' }; }
+        var aNodes = built['S19:A'] || [];
+        var rulesOk = true;
+        for (var i = 0; i < aNodes.length; i++) { if (!rulePresent(ctx, aNodes[i])) { rulesOk = false; } }
+        if (!rulesOk) { return { verdict: 'NEEDS-RULE', evidence, note: 'Add the three S19 resource rules, reload, and run again.' }; }
+        if (ext > 0) { return { verdict: 'FAIL', evidence, note: 'An ignored resource tag was reinserted.' }; }
+        return { verdict: 'PASS', evidence, note: 'No ignored resource tag was reinserted; control reinserted.' };
+      }
+    },
+
+    {
+      id: 'S20', kind: 'guard', title: 'SVG root is ignored',
+      expect: 'An svg root must not be reinserted; the control proves the counter is active.',
+      needsRule: ['.csshc-svg'], windowMs: 1000, phaseA: 'sync',
+      build: function (ctx, role) {
+        var svg = document.createElementNS(SVG_NS, 'svg');
+        svg.setAttribute('class', 'csshc-svg');
+        svg.setAttribute('viewBox', '0 0 20 20');
+        var rect = document.createElementNS(SVG_NS, 'rect');
+        rect.setAttribute('x', '2'); rect.setAttribute('y', '2');
+        rect.setAttribute('width', '16'); rect.setAttribute('height', '16');
+        rect.setAttribute('fill', '#bcd3ff');
+        svg.appendChild(rect);
+        remember('S20', role, svg);
+        return svg;
+      },
+      snapshot: function (ctx, node) { return {}; },
+      verdict: function (fx, ctx) {
+        var ext = ctx.ext('B');
+        var ctl = ctx.ext('ctl');
+        var evidence = 'S20 ext=' + ext + ' ctl=' + ctl;
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the control was not reinserted either.' }; }
+        if (ctl < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'The control was not reinserted; a guard cannot pass.' }; }
+        if (ext > 0) { return { verdict: 'FAIL', evidence, note: 'The svg root was reinserted.' }; }
+        return { verdict: 'PASS', evidence, note: 'svg root ignored; control reinserted.' };
+      }
+    },
+
+    {
+      id: 'S21', kind: 'filtered', title: 'SVG inside a div, SMIL reported',
+      expect: 'A div containing svg is reinserted; SMIL restart is reported, not asserted.',
+      needsRule: ['.csshc-svgdiv'], windowMs: 1200, phaseA: 'sync',
+      build: function (ctx, role) {
+        var div = document.createElement('div');
+        div.className = 'csshc-svgdiv';
+        var svg = document.createElementNS(SVG_NS, 'svg');
+        svg.setAttribute('width', '34'); svg.setAttribute('height', '34');
+        svg.setAttribute('viewBox', '0 0 20 20');
+        var rect = document.createElementNS(SVG_NS, 'rect');
+        rect.setAttribute('x', '2'); rect.setAttribute('y', '2');
+        rect.setAttribute('width', '6'); rect.setAttribute('height', '6');
+        rect.setAttribute('fill', '#2563eb');
+        var animate = document.createElementNS(SVG_NS, 'animate');
+        animate.setAttribute('attributeName', 'x');
+        animate.setAttribute('values', '0;12;0');
+        animate.setAttribute('dur', '1s');
+        animate.setAttribute('repeatCount', 'indefinite');
+        rect.appendChild(animate);
+        svg.appendChild(rect);
+        div.appendChild(svg);
+        div._csshcAnimate = animate;
+        remember('S21', role, div);
+        return div;
+      },
+      events: function (ctx, role, node) {
+        return { types: ['beginEvent', 'repeatEvent', 'endEvent'], target: node._csshcAnimate || node };
+      },
+      snapshot: function (ctx, node) { return { display: ctx.display(node) }; },
+      verdict: function (fx, ctx) {
+        var ext = ctx.ext('B');
+        var e = fx.phaseB.events || {};
+        var evidence = 'S21 ext=' + ext + ' smilBegin=' + (e.beginEvent || 0) + ' smilRepeat=' + (e.repeatEvent || 0);
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the svg div.' }; }
+        if (!rulePresent(ctx, built['S21:A'])) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-svgdiv, reload, and run again.' };
+        }
+        return { verdict: 'PASS', evidence, note: 'Div reinserted; SMIL events are reported only, not asserted.' };
+      }
+    },
+
+    {
+      id: 'S23', kind: 'filtered', title: 'Middle table row restored',
+      expect: 'The middle row is reinserted at its saved position and the remaining widths do not shift.',
+      needsRule: ['.csshc-row'], windowMs: 1000, phaseA: 'sync',
+      build: function (ctx, role) {
+        var table = document.createElement('table');
+        table.className = 'csshc-table';
+        var body = document.createElement('tbody');
+        table.appendChild(body);
+        var rows = [];
+        for (var i = 0; i < 3; i++) {
+          var tr = document.createElement('tr');
+          tr.setAttribute('data-row', 'r' + (i + 1));
+          if (i === 1) { tr.className = 'csshc-row'; }
+          var td1 = document.createElement('td'); td1.textContent = 'r' + (i + 1) + 'a';
+          var td2 = document.createElement('td'); td2.textContent = 'r' + (i + 1) + 'b';
+          tr.appendChild(td1); tr.appendChild(td2);
+          body.appendChild(tr);
+          rows.push(tr);
+        }
+        ctx.attach(ctx.slot(role), table, null, role);
+        tableOf.set(rows[1], { table: table, body: body });
+        remember('S23', role, rows[1]);
+        return { node: rows[1], attached: true };
+      },
+      snapshot: function (ctx, node) {
+        var info = tableOf.get(node);
+        if (!info) { return {}; }
+        var rows = info.body.querySelectorAll('tr');
+        var order = [];
+        var widths = [];
+        for (var i = 0; i < rows.length; i++) {
+          order.push(rows[i].getAttribute('data-row'));
+          var cells = rows[i].querySelectorAll('td');
+          for (var j = 0; j < cells.length; j++) {
+            widths.push(Math.round(cells[j].getBoundingClientRect().width));
+          }
+        }
+        return { rows: rows.length, order: order, widths: widths };
+      },
+      verdict: function (fx, ctx) {
+        var ext = ctx.ext('B');
+        var before = fx.phaseB.baseline || {};
+        var after = fx.phaseB.afterDetach || {};
+        var final = fx.phaseB.snapshot || {};
+        var records = ctx.insertionRecords(built['S23:B'] || null);
+        var restored = records.some(function (r) { return r.prevIsSaved && r.nextIsSaved; });
+        var evidence = 'S23 ext=' + ext + ' rows=' + before.rows + '→' + final.rows +
+          ' order=[' + (final.order || []).join(',') + '] widths=[' + (final.widths || []).join(',') + '] inPlace=' + restored;
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the middle row.' }; }
+        if (!rulePresent(ctx, built['S23:A'])) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-row, reload, and run again.' };
+        }
+        if ((after.order || []).join(',') !== (final.order || []).join(',') ||
+          (after.widths || []).join(',') !== (final.widths || []).join(',')) {
+          return { verdict: 'FAIL', evidence, note: 'The remaining rows shifted after the probe.' };
+        }
+        if (!restored) { return { verdict: 'FAIL', evidence, note: 'The row was reinserted somewhere other than its saved position.' }; }
+        return { verdict: 'PASS', evidence, note: 'Row restored at its saved position; remaining row order and widths unchanged.' };
+      }
+    },
+
+    {
+      id: 'S24', kind: 'filtered', title: '40 baits removed in one task',
+      expect: 'Each of the 40 filtered baits is reinserted once; leftovers and long tasks are reported.',
+      needsRule: ['.csshc-bait'], windowMs: 2000, phaseA: 'none', exclusive: true,
+      build: function () { return null; },
+      run: async function (ctx, result) {
+        var wrap = document.createElement('div');
+        wrap.className = 'csshc-baits';
+        var baits = [];
+        for (var i = 0; i < 40; i++) {
+          var bait = document.createElement('div');
+          bait.className = 'csshc-bait';
+          wrap.appendChild(bait);
+          baits.push(bait);
+        }
+        ctx.attach(ctx.slot('B'), wrap, null, 'B');
+        var ruleOk = rulePresent(ctx, baits[0]);
+        var longtasks = { count: 0, max: 0 };
+        var po = null;
+        if (typeof PerformanceObserver !== 'undefined') {
+          try {
+            po = new PerformanceObserver(function (list) {
+              var entries = list.getEntries();
+              longtasks.count += entries.length;
+              for (var e = 0; e < entries.length; e++) {
+                longtasks.max = Math.max(longtasks.max, Math.round(entries[e].duration));
+              }
+            });
+            po.observe({ entryTypes: ['longtask'] });
+          } catch (err) { po = null; }
+        }
+        result.phaseB.status = 'running';
+        result.phaseB.baseline = { count: baits.length, ruleOk: ruleOk };
+        for (var d = 0; d < baits.length; d++) { ctx.detach(baits[d], 'B'); }
+        var timing = await ctx.window(2000);
+        if (po) { po.disconnect(); }
+        var unique = 0;
+        var leftovers = 0;
+        var total = 0;
+        for (var c = 0; c < baits.length; c++) {
+          var n = ctx.insertionRecords(baits[c]).length;
+          total += n;
+          if (n > 0) { unique++; }
+          if (baits[c].isConnected) { leftovers++; }
+        }
+        result.phaseB.status = 'done';
+        result.phaseB.snapshot = { unique: unique, leftovers: leftovers, total: total, longtasks: longtasks };
+        result.phaseB.elapsedMs = timing.elapsedMs;
+        result.phaseB.windowMs = 2000;
+        result.phaseB.external = total;
+        result.phaseB.insertions = total;
+        result.phaseB.controlExternal = 0;
+        ctx.log('SNAPSHOT', 'S24 unique=' + unique + '/40 leftovers=' + leftovers + ' longtasks=' + longtasks.count);
+      },
+      verdict: function (fx, ctx) {
+        var s = fx.phaseB.snapshot || {};
+        var ext = fx.phaseB.external || 0;
+        var lt = s.longtasks || { count: 0, max: 0 };
+        var evidence = 'S24 ext=' + ext + '/40 left=' + (s.leftovers || 0) + ' unique=' + (s.unique || 0) +
+          ' lt=' + lt.count + '/' + lt.max + 'ms';
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase B is still recorded.' }; }
+        if (!fx.phaseB.baseline || !fx.phaseB.baseline.ruleOk) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-bait, reload, and run again.' };
+        }
+        if ((s.unique || 0) === 0) { return { verdict: 'NOT DETECTED', evidence, note: 'None of the 40 baits was reinserted.' }; }
+        if (s.unique !== 40 || s.leftovers !== 0) {
+          return { verdict: 'FAIL', evidence, note: 'Fewer than 40 unique baits were reinserted or a bait was left attached.' };
+        }
+        return { verdict: 'PASS', evidence, note: '40 unique reinsertions, no leftovers; long tasks are reported, not asserted.' };
+      }
+    },
+
+    {
+      id: 'S29', kind: 'filtered', title: 'Slotted child removed from a host',
+      expect: 'Removing the slotted child triggers slotchange; a reinsertion adds more. Report the count, do not assert timing.',
+      needsRule: ['.csshc-slotted'], windowMs: 1200, phaseA: 'sync',
+      build: function (ctx, role) {
+        var host = document.createElement('div');
+        host.className = 'csshc-slot-host';
+        var root = host.attachShadow({ mode: 'open' });
+        var slot = document.createElement('slot');
+        root.appendChild(slot);
+        var child = document.createElement('span');
+        child.className = 'csshc-slotted';
+        child.textContent = 'slotted child';
+        host.appendChild(child);
+        ctx.attach(ctx.slot(role), host, null, role);
+        child._csshcSlot = slot;
+        remember('S29', role, child);
+        return { node: child, attached: true };
+      },
+      setup: function (ctx, role, node) {
+        var slot = node._csshcSlot;
+        if (slot) { slotRecorders.set(node, ctx.events(['slotchange'], slot)); }
+      },
+      snapshot: function (ctx, node) {
+        var rec = slotRecorders.get(node);
+        return {
+          slotchange: rec ? (rec.counts.slotchange || 0) : 0,
+          assigned: !!node.assignedSlot
+        };
+      },
+      verdict: function (fx, ctx) {
+        var ext = ctx.ext('B');
+        var final = fx.phaseB.snapshot || {};
+        var evidence = 'S29 ext=' + ext + ' slotchange=' + (final.slotchange || 0) + ' assigned=' + final.assigned;
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the slotted child.' }; }
+        if (!rulePresent(ctx, built['S29:A'])) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-slotted, reload, and run again.' };
+        }
+        return { verdict: 'VERIFY', evidence, note: 'Reinsertion happened; slotchange count is reported as evidence, not as a pass/fail gate.' };
+      }
+    },
+
+    {
+      id: 'N01', kind: 'filtered', title: 'Nested ancestor and bait ordering',
+      expect: 'Both the ancestor and the nested bait are reinserted, ancestor first.',
+      needsRule: ['.csshc-container', '.csshc-nested'], windowMs: 1500, phaseA: 'none',
+      build: function () { return null; },
+      run: async function (ctx, result) {
+        function make(role) {
+          var ancestor = document.createElement('div');
+          ancestor.className = 'csshc-container';
+          var nested = document.createElement('span');
+          nested.className = 'csshc-nested';
+          nested.textContent = 'nested';
+          ancestor.appendChild(nested);
+          ctx.attach(ctx.slot(role), ancestor, null, role);
+          return { ancestor: ancestor, nested: nested };
+        }
+
+        var a = make('A');
+        result.phaseA.status = 'running';
+        var neA = ctx.detach(a.nested, 'A');
+        var aeA = ctx.detach(a.ancestor, 'A');
+        ctx.ownInsert(aeA.target, a.ancestor, aeA.next);
+        ctx.attach(neA.target, a.nested, neA.next, 'A');
+        result.phaseA.snapshot = { ancestor: !!a.ancestor.isConnected, nested: !!a.nested.isConnected };
+        result.phaseA.status = 'done';
+        result.phaseA.note = 'browser baseline; ancestor reinserted before the nested bait';
+        built['N01:A'] = a;
+
+        var b = make('B');
+        result.phaseB.status = 'running';
+        var neB = ctx.detach(b.nested, 'B');
+        var aeB = ctx.detach(b.ancestor, 'B');
+        result.phaseB.baseline = { ancestor: true, nested: true };
+        var timing = await ctx.window(1500);
+        result.phaseB.status = 'done';
+        result.phaseB.snapshot = {
+          ancestor: ctx.insertionRecords(b.ancestor).length,
+          nested: ctx.insertionRecords(b.nested).length,
+          ancestorAt: atOf(ctx, b.ancestor),
+          nestedAt: atOf(ctx, b.nested),
+          ancestorInPlace: !!(firstRecord(ctx, b.ancestor) && firstRecord(ctx, b.ancestor).prevIsSaved)
+        };
+        result.phaseB.elapsedMs = timing.elapsedMs;
+        result.phaseB.windowMs = 1500;
+        result.phaseB.external = result.phaseB.snapshot.ancestor + result.phaseB.snapshot.nested;
+        result.phaseB.insertions = result.phaseB.external;
+        result.phaseB.controlExternal = 0;
+        ctx.log('SNAPSHOT', 'N01 ancestor=' + result.phaseB.snapshot.ancestor + ' nested=' + result.phaseB.snapshot.nested);
+      },
+      verdict: function (fx, ctx) {
+        var s = fx.phaseB.snapshot || {};
+        var a = s.ancestor || 0;
+        var n = s.nested || 0;
+        var ordered = s.ancestorAt !== null && s.nestedAt !== null && s.ancestorAt <= s.nestedAt;
+        var evidence = 'N01 ancestor=' + a + ' nested=' + n + ' order=[' + (ordered ? 'ancestor,nested' : 'nested,ancestor') + ']';
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
+        if (a < 1 || n < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'One or both nested nodes were not reinserted.' }; }
+        if (!rulePresent(ctx, built['N01:A'].ancestor) || !rulePresent(ctx, built['N01:A'].nested)) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add both N01 rules, reload, and run again.' };
+        }
+        if (!ordered) { return { verdict: 'FAIL', evidence, note: 'The nested bait was reinserted before its ancestor.' }; }
+        return { verdict: 'PASS', evidence, note: 'Both nodes were reinserted; ancestor first.' };
+      }
+    },
+
+    {
+      id: 'N02', kind: 'guard', title: 'Bait in a detached container',
+      expect: 'A node that was never connected is not collected; the control proves the counter is active.',
+      needsRule: ['.csshc-incontainer'], windowMs: 1200, phaseA: 'none',
+      build: function (ctx, role) {
+        var container = document.createElement('div');
+        var bait = document.createElement('div');
+        bait.className = 'csshc-incontainer';
+        bait.textContent = 'detached bait';
+        container.appendChild(bait);
+        remember('N02', role, bait);
+        return { node: bait, attached: true };
+      },
+      snapshot: function (ctx, node) { return { connected: !!node.isConnected }; },
+      verdict: function (fx, ctx) {
+        var ext = ctx.ext('B');
+        var ctl = ctx.ext('ctl');
+        var final = fx.phaseB.snapshot || {};
+        var evidence = 'N02 ext=' + ext + ' ctl=' + ctl + ' connected=' + final.connected;
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the control was not reinserted either.' }; }
+        if (ctl < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'The control was not reinserted; a guard cannot pass.' }; }
+        if (ext > 0) { return { verdict: 'FAIL', evidence, note: 'A never-connected bait was reinserted.' }; }
+        return { verdict: 'PASS', evidence, note: 'Never-connected bait was skipped; control reinserted.' };
+      }
+    },
+
+    {
+      id: 'N03', kind: 'filtered', title: 'Removed then reattached by the page',
+      expect: 'The counter probes during the 300 ms gap; the page’s own reattach must leave the bait in place, not moved or duplicated.',
+      needsRule: ['.csshc-reattach'], windowMs: 1200, phaseA: 'none',
+      build: function () { return null; },
+      run: async function (ctx, result) {
+        function make(role) {
+          var wrap = document.createElement('div');
+          wrap.className = 'csshc-reattach-wrap';
+          var before = document.createElement('span'); before.className = 'csshc-reattach-sib'; before.textContent = 'before';
+          var bait = document.createElement('span'); bait.className = 'csshc-reattach'; bait.textContent = 'bait';
+          var after = document.createElement('span'); after.className = 'csshc-reattach-sib'; after.textContent = 'after';
+          wrap.appendChild(before); wrap.appendChild(bait); wrap.appendChild(after);
+          ctx.attach(ctx.slot(role), wrap, null, role);
+          return { wrap: wrap, bait: bait };
+        }
+        var a = make('A');
+        result.phaseA.status = 'running';
+        var ae = ctx.detach(a.bait, 'A');
+        ctx.attach(ae.target, a.bait, ae.next, 'A');
+        result.phaseA.snapshot = { position: Array.prototype.indexOf.call(a.wrap.children, a.bait) };
+        result.phaseA.status = 'done';
+        result.phaseA.note = 'browser baseline; detach and reattach in one task';
+        built['N03:A'] = a.bait;
+
+        var b = make('B');
+        result.phaseB.status = 'running';
+        result.phaseB.baseline = { position: Array.prototype.indexOf.call(b.wrap.children, b.bait) };
+        var sampler = ctx.sampler();
+        ctx.detach(b.bait, 'B');
+        result.phaseB.afterDetach = { position: -1, connected: false };
+        await ctx.wait(300);
+        ctx.reattach(b.bait, 'B');
+        result.phaseB.reattached = {
+          position: Array.prototype.indexOf.call(b.wrap.children, b.bait),
+          connected: !!b.bait.isConnected
+        };
+        await ctx.wait(900);
+        sampler.stop();
+        await ctx.wait(120);
+        result.phaseB.status = 'done';
+        result.phaseB.snapshot = {
+          position: Array.prototype.indexOf.call(b.wrap.children, b.bait),
+          duplicates: b.wrap.querySelectorAll('.csshc-reattach').length,
+          records: ctx.insertionRecords(b.bait).length
+        };
+        result.phaseB.elapsedMs = 1200;
+        result.phaseB.windowMs = 1200;
+        result.phaseB.external = result.phaseB.snapshot.records;
+        result.phaseB.insertions = result.phaseB.snapshot.records;
+        result.phaseB.controlExternal = 0;
+        ctx.log('SNAPSHOT', 'N03 records=' + result.phaseB.snapshot.records + ' position=' + result.phaseB.snapshot.position);
+      },
+      verdict: function (fx, ctx) {
+        var s = fx.phaseB.snapshot || {};
+        var ext = fx.phaseB.external || 0;
+        var evidence = 'N03 ext=' + ext + ' idx=' + s.position + ' dup=' + s.duplicates;
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
+        if (!rulePresent(ctx, built['N03:A'])) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-reattach, reload, and run again.' };
+        }
+        if (s.position !== 1 || s.duplicates !== 1) {
+          return { verdict: 'FAIL', evidence, note: 'The page-reattached bait moved or was duplicated.' };
+        }
+        if (ext >= 1) {
+          return {
+            verdict: 'PASS', attribution: 'count: NEEDS-FILTERING-LOG', evidence,
+            note: 'The counter probed during the 300 ms page-reattach gap; the page’s own reattach left the element in place. The counted hit still needs the Filtering Log.'
+          };
+        }
+        return {
+          verdict: 'NEEDS-FILTERING-LOG', evidence,
+          note: 'The counter was detected but no external reinsertion was observed; counting in place requires the Filtering Log.'
+        };
+      }
+    },
+
+    {
+      id: 'N04', kind: 'filtered', title: '30-deep chain removed',
+      expect: 'All 30 nested nodes are reinserted in ancestor-first order without an error.',
+      needsRule: ['.csshc-deep'], windowMs: 3000, phaseA: 'none',
+      build: function () { return null; },
+      run: async function (ctx, result) {
+        function make(role) {
+          var nodes = ctx.chain(30, 'csshc-deep');
+          ctx.attach(ctx.slot(role), nodes[0], null, role);
+          var parents = [];
+          var nexts = [];
+          for (var i = 0; i < nodes.length; i++) {
+            parents.push(nodes[i].parentNode);
+            nexts.push(nodes[i].nextSibling);
+          }
+          return { nodes: nodes, parents: parents, nexts: nexts };
+        }
+
+        var a = make('A');
+        result.phaseA.status = 'running';
+        for (var ai = a.nodes.length - 1; ai >= 0; ai--) { ctx.detach(a.nodes[ai], 'A'); }
+        for (var ar = 0; ar < a.nodes.length; ar++) { ctx.attach(a.parents[ar], a.nodes[ar], a.nexts[ar], 'A'); }
+        result.phaseA.snapshot = { connected: a.nodes.filter(function (n) { return n.isConnected; }).length };
+        result.phaseA.status = 'done';
+        result.phaseA.note = 'browser baseline; deepest-to-root detach, root-to-deepest reinsert';
+        built['N04:A'] = a.nodes[0];
+
+        var b = make('B');
+        result.phaseB.status = 'running';
+        for (var bi = b.nodes.length - 1; bi >= 0; bi--) { ctx.detach(b.nodes[bi], 'B'); }
+        var timing = await ctx.window(3000);
+        result.phaseB.status = 'done';
+        var ext = 0;
+        var inserted = 0;
+        for (var c = 0; c < b.nodes.length; c++) {
+          var n = ctx.insertionRecords(b.nodes[c]).length;
+          ext += n;
+          if (n > 0) { inserted++; }
+        }
+        result.phaseB.snapshot = {
+          inserted: inserted,
+          external: ext,
+          order: atOf(ctx, b.nodes[0]) !== null && atOf(ctx, b.nodes[b.nodes.length - 1]) !== null &&
+            atOf(ctx, b.nodes[0]) <= atOf(ctx, b.nodes[b.nodes.length - 1]),
+          errors: ctx.errorsSince(result.timings.startedAt).length
+        };
+        result.phaseB.elapsedMs = timing.elapsedMs;
+        result.phaseB.windowMs = 3000;
+        result.phaseB.external = ext;
+        result.phaseB.insertions = ext;
+        result.phaseB.controlExternal = 0;
+        ctx.log('SNAPSHOT', 'N04 inserted=' + inserted + '/30 external=' + ext);
+      },
+      verdict: function (fx, ctx) {
+        var s = fx.phaseB.snapshot || {};
+        var evidence = 'N04 ext=' + (s.external || 0) + '/30 inserted=' + (s.inserted || 0) +
+          ' order=' + s.order + ' errors=' + (s.errors || 0);
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
+        if (!rulePresent(ctx, built['N04:A'])) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-deep, reload, and run again.' };
+        }
+        if (s.errors) { return { verdict: 'FAIL', evidence, note: 'A window error occurred during the chain run.' }; }
+        if (s.inserted !== 30) { return { verdict: 'FAIL', evidence, note: 'Fewer than 30 chain nodes were reinserted.' }; }
+        if (!s.order) { return { verdict: 'FAIL', evidence, note: 'The chain was not reinserted ancestor-first.' }; }
+        return { verdict: 'PASS', evidence, note: '30 nodes reinserted ancestor-first with no error.' };
+      }
+    },
+
+    {
+      id: 'N05', kind: 'filtered', title: 'Script-only subtree',
+      expect: 'The div is restorable; its script must not execute again when the counter reinserts it.',
+      needsRule: ['.csshc-scriptdiv'], windowMs: 1000, phaseA: 'none',
+      build: function () { return null; },
+      run: async function (ctx, result) {
+        function make(role) {
+          runSeq++;
+          var id = 'csshc-run-' + runSeq + '-' + role;
+          var counter = document.createElement('span');
+          counter.id = id;
+          counter.className = 'csshc-run-count';
+          counter.setAttribute('data-runs', '0');
+          counter.textContent = 'runs: 0';
+          ctx.attach(ctx.slot(role), counter, null, role);
+          var div = document.createElement('div');
+          div.className = 'csshc-scriptdiv';
+          var script = document.createElement('script');
+          script.text = "(function(){var c=document.getElementById('" + id + "');if(c){var r=(Number(c.getAttribute('data-runs'))||0)+1;c.setAttribute('data-runs',String(r));c.textContent='runs: '+r;}})();";
+          div.appendChild(script);
+          ctx.attach(ctx.slot(role), div, null, role);
+          counterOf.set(div, counter);
+          return { div: div, counter: counter };
+        }
+
+        var a = make('A');
+        result.phaseA.status = 'running';
+        result.phaseA.baseline = { runs: Number(a.counter.getAttribute('data-runs')) };
+        var ae = ctx.detach(a.div, 'A');
+        ctx.ownInsert(ae.target, a.div, ae.next);
+        result.phaseA.snapshot = { runs: Number(a.counter.getAttribute('data-runs')) };
+        result.phaseA.status = 'done';
+        result.phaseA.note = 'browser baseline; detach and reinsert in one task';
+        built['N05:A'] = a.div;
+
+        var b = make('B');
+        result.phaseB.status = 'running';
+        result.phaseB.baseline = { runs: Number(b.counter.getAttribute('data-runs')) };
+        ctx.detach(b.div, 'B');
+        var timing = await ctx.window(1000);
+        result.phaseB.snapshot = { runs: Number(b.counter.getAttribute('data-runs')) };
+        result.phaseB.status = 'done';
+        result.phaseB.elapsedMs = timing.elapsedMs;
+        result.phaseB.windowMs = 1000;
+        result.phaseB.external = ctx.insertionRecords(b.div).length;
+        result.phaseB.insertions = result.phaseB.external;
+        result.phaseB.controlExternal = 0;
+        ctx.log('SNAPSHOT', 'N05 runs=' + result.phaseB.snapshot.runs + ' external=' + result.phaseB.external);
+      },
+      verdict: function (fx, ctx) {
+        var final = fx.phaseB.snapshot || {};
+        var ext = fx.phaseB.external || 0;
+        var evidence = 'N05 ext=' + ext + ' runs=' + final.runs;
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the script subtree.' }; }
+        if (!rulePresent(ctx, built['N05:A'])) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-scriptdiv, reload, and run again.' };
+        }
+        if (final.runs > 1) { return { verdict: 'FAIL', evidence, note: 'The script executed again after reinsertion.' }; }
+        return { verdict: 'PASS', evidence, note: 'Subtree reinserted; the script did not execute again.' };
+      }
+    }
+  ]);
+})();
+</script>
+
+</body>
+</html>

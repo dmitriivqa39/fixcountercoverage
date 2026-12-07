@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CssHitsCounter lab — CSS side effects and top layer</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="assets/lab.css?v=2">
+</head>
+<body data-lab-page="css">
+
+<div class="banner err" id="file-banner" hidden>
+  <strong>Opened over file://.</strong> The AdGuard content script does not run on
+  <code>file:</code> pages; every scenario will report NOT DETECTED. Serve the folder:
+  <code>python -m http.server 8000</code>, then open
+  <code>http://localhost:8000/csshits-css.html</code>.
+</div>
+<noscript>
+  <div class="banner warn">
+    This lab needs JavaScript: it builds the fixtures, runs the passive suite, and renders
+    the verdicts.
+  </div>
+</noscript>
+
+<div class="container">
+
+  <header class="page-head">
+    <h1>CSS side effects and top layer</h1>
+    <p class="lede">
+      Expected refutations: the synchronous probe and <code>display:none</code> should keep
+      transient CSS, animations, top-layer state, and ResizeObserver work invisible. S30 is
+      the only deliberate transition-linger probe.
+    </p>
+    <p class="url-line">
+      <span class="badge off" id="publish-badge">not published</span>
+      Results publish to <code>localStorage</code> on this origin after a run.
+      Add the rules below, <strong>reload</strong>, then run once.
+    </p>
+  </header>
+
+  <section class="card" aria-labelledby="status-title">
+    <h2 id="status-title">Counter status</h2>
+    <div class="row">
+      <span class="label">Page raw canary</span>
+      <span class="value"><span class="badge warn" id="canary-badge">checking</span></span>
+    </div>
+    <div class="row">
+      <span class="label">External insertions observed</span>
+      <span class="value mono" id="ext-count">0</span>
+    </div>
+    <div class="row">
+      <span class="label">Last event</span>
+      <span class="value mono" id="last-event">—</span>
+    </div>
+    <p class="sub mono" id="canary-via">no external reinsertion observed</p>
+  </section>
+
+  <section class="card" aria-labelledby="prereq-title">
+    <h2 id="prereq-title">Before you run</h2>
+    <p>
+      Enable <strong>“Help develop AdGuard filters”</strong> (Options → General →
+      Miscellaneous; older builds: “Collect hits statistics”) or keep the Filtering Log open.
+      Add this page's user rules, then <strong>reload</strong>. One passive run per page load.
+    </p>
+    <p class="sub">
+      Full prerequisites: <a href="index.html#prereq-title">hub → Prerequisites</a>.
+    </p>
+  </section>
+
+  <section class="card" aria-labelledby="suite-title">
+    <h2 id="suite-title">S10–S15, S22, S30</h2>
+    <p class="sub">
+      Visual refutations run in short waves; S14/S15 (top layer) and S30 (linger) run alone.
+      Approx. 11 s.
+    </p>
+    <div class="controls">
+      <button type="button" id="run-suite">Run all</button>
+      <button class="ghost" type="button" id="stop-suite" disabled>Stop</button>
+      <button class="ghost" type="button" id="copy-page-json">Copy page report</button>
+      <button class="ghost" type="button" id="reload-page">Reload page</button>
+    </div>
+    <div class="progress-wrap">
+      <progress id="suite-progress" max="1" value="0">0 / 0</progress>
+      <span id="progress-text">0 / 0</span>
+      <span class="sub" id="run-hint">One passive run per page load; reload between runs.</span>
+    </div>
+    <p class="headline off" id="page-verdict">No results yet.</p>
+    <p class="sub" id="page-counts">0 total</p>
+    <div id="scenarios"></div>
+    <details id="event-log">
+      <summary>Event log (newest first, fixed 200-row pool)</summary>
+      <ol class="log" id="log-pool"></ol>
+    </details>
+  </section>
+
+  <section class="card" aria-labelledby="rules-title">
+    <h2 id="rules-title">Rules for this page</h2>
+    <p>
+      Add to <strong>AdGuard → Filters → User rules</strong>, one per line, save, reload.
+      <code>HOST</code> is this page's hostname: <code id="rule-host">localhost</code>.
+      Copy buttons emit the real hostname.
+    </p>
+    <div id="rules-groups"></div>
+  </section>
+
+  <section class="card" aria-labelledby="report-title">
+    <h2 id="report-title">Page report JSON</h2>
+    <p class="sub" id="copy-status">Copy the report with the button above.</p>
+    <pre id="copy-fallback" hidden></pre>
+    <details>
+      <summary>Current page payload</summary>
+      <pre id="page-json-pre">{}</pre>
+    </details>
+  </section>
+
+  <footer>
+    <p>
+      CssHitsCounter lab · CSS page · static, no build, no external requests.
+      <a href="csshits-forms.html">← Forms</a> ·
+      next: <a href="csshits-dom.html">DOM structure, guards, ordering</a>
+    </p>
+  </footer>
+
+</div>
+
+<script src="assets/lab.js?v=2"></script>
+<script>
+(function () {
+  'use strict';
+
+  var csshc = window.__csshc;
+  var built = {};
+  var wrapOf = new WeakMap();
+  var listOf = new WeakMap();
+  var canvasOf = new WeakMap();
+
+  function rulePresent(ctx, node) {
+    if (!node) { return false; }
+    return ctx.marker(node) !== '' || ctx.display(node) === 'none';
+  }
+
+  function remember(defId, role, node) { built[defId + ':' + role] = node; }
+
+  function eventPair(events) {
+    var e = events || {};
+    return {
+      run: (e.transitionrun || 0) + (e.transitionstart || 0),
+      end: (e.transitionend || 0) + (e.transitioncancel || 0),
+      anim: (e.animationstart || 0) + (e.animationiteration || 0) + (e.animationend || 0)
+    };
+  }
+
+  function drawPixel(info) {
+    var canvas = info.canvas;
+    var context = info.context;
+    if (!context) { return; }
+    var shade = Math.min(255, 30 + (info.probe ? info.probe.count : 0) * 20);
+    context.fillStyle = 'rgb(' + shade + ', 40, 40)';
+    context.fillRect(0, 0, 1, 1);
+    canvas.setAttribute('data-draws', String(info.probe ? info.probe.count : 0));
+  }
+
+  function pixelHash(info) {
+    try {
+      if (!info.context) { return 'no-2d'; }
+      return Array.prototype.slice.call(info.context.getImageData(0, 0, 1, 1).data).join(',');
+    } catch (err) {
+      return 'error';
+    }
+  }
+
+  csshc.defineAll([
+    {
+      id: 'S10', kind: 'filtered', title: '@starting-style entry transition',
+      expect: 'A synchronous reinsertion while filtered must not start a painter transition.',
+      needsRule: ['.csshc-start'], windowMs: 1000, phaseA: 'sync', settleMs: 500,
+      build: function (ctx, role) {
+        var node = document.createElement('div');
+        node.className = 'csshc-start';
+        node.textContent = 'S10 starting-style card';
+        remember('S10', role, node);
+        return node;
+      },
+      events: function (ctx, role, node) {
+        return { types: ['transitionrun', 'transitionstart', 'transitionend', 'transitioncancel', 'animationstart', 'animationend'], target: node };
+      },
+      snapshot: function (ctx, node) { return ctx.visualProbe(node); },
+      verdict: function (fx, ctx) {
+        var ext = fx.phaseB.external || 0;
+        var b = eventPair(fx.phaseB.events);
+        var a = eventPair(fx.phaseA.events);
+        var final = fx.phaseB.snapshot || {};
+        var evidence = 'S10 ext=' + ext + ' tr=' + b.run + '/' + b.end + ' anim=' + b.anim +
+          ' opacity=' + (fx.phaseB.baseline ? fx.phaseB.baseline.opacity : '—') + '; A ' + a.run;
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the fixture is a browser control.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the card.' }; }
+        if (!rulePresent(ctx, built['S10:A'])) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-start, reload, and run again.' };
+        }
+        if (b.run > 0 || b.anim > 0) {
+          return { verdict: 'FAIL', evidence, note: 'A transition or animation started during the probe window.' };
+        }
+        return { verdict: 'PASS', evidence, note: 'No transition or animation event in the probe window.' };
+      }
+    },
+
+    {
+      id: 'S11', kind: 'filtered', title: ':has siblings and transitions',
+      expect: 'The transient probe must not leave a sibling transition or a stale ::after state.',
+      needsRule: ['.csshc-hasbait'], windowMs: 1500, phaseA: 'sync', settleMs: 400,
+      build: function (ctx, role) {
+        var wrap = document.createElement('div');
+        wrap.className = 'csshc-haswrap';
+        var sib1 = document.createElement('span'); sib1.className = 'csshc-sib'; sib1.textContent = 'one';
+        var sib2 = document.createElement('span'); sib2.className = 'csshc-sib'; sib2.textContent = 'two';
+        var bait = document.createElement('span'); bait.className = 'csshc-hasbait'; bait.textContent = 'bait';
+        wrap.appendChild(sib1); wrap.appendChild(sib2); wrap.appendChild(bait);
+        ctx.attach(ctx.slot(role), wrap, null, role);
+        wrapOf.set(bait, wrap);
+        remember('S11', role, bait);
+        return { node: bait, attached: true };
+      },
+      events: function (ctx, role, node) {
+        return { types: ['transitionrun', 'transitionstart', 'transitionend', 'transitioncancel'], target: wrapOf.get(node) || node };
+      },
+      snapshot: function (ctx, node) {
+        var wrap = wrapOf.get(node);
+        var colors = [];
+        var running = 0;
+        if (wrap) {
+          var sibs = wrap.querySelectorAll('.csshc-sib');
+          for (var i = 0; i < sibs.length; i++) {
+            colors.push(ctx.style(sibs[i], 'color'));
+            try {
+              running += sibs[i].getAnimations ? sibs[i].getAnimations().length : 0;
+            } catch (err) { /* no getAnimations */ }
+          }
+        }
+        return {
+          colors: colors,
+          running: running,
+          after: wrap ? ctx.style(wrap, 'content', '::after') : '',
+          display: ctx.display(node)
+        };
+      },
+      verdict: function (fx, ctx) {
+        var ext = fx.phaseB.external || 0;
+        var b = eventPair(fx.phaseB.events);
+        var a = eventPair(fx.phaseA.events);
+        var final = fx.phaseB.snapshot || {};
+        var evidence = 'S11 ext=' + ext + ' sibTr=' + b.run + '/' + b.end + ' after=' + (final.after || '—') +
+          ' running=' + (final.running || 0) + '; A ' + a.run;
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the fixture is a browser control.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the bait.' }; }
+        if (!rulePresent(ctx, built['S11:A'])) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-hasbait, reload, and run again.' };
+        }
+        if ((final.running || 0) > 0) {
+          return { verdict: 'FAIL', evidence, note: 'A sibling transition/animation was still running at the final snapshot (a linger).' };
+        }
+        if (String(final.after).indexOf('absent') === -1) {
+          return { verdict: 'VERIFY', evidence, note: 'The wrapper ::after does not report the post-removal state.' };
+        }
+        return {
+          verdict: 'PASS', evidence,
+          note: b.run > 0
+            ? 'Sibling transition events fired during the probe but nothing remained running at the final snapshot.'
+            : 'No sibling transition remained; ::after reports the page’s own post-removal state.'
+        };
+      }
+    },
+
+    {
+      id: 'S12', kind: 'filtered', title: 'CSS counter on a middle list item',
+      expect: 'After removing the middle item the remaining numbers are the post-removal sequence.',
+      needsRule: ['.csshc-counter'], windowMs: 1000, phaseA: 'sync',
+      build: function (ctx, role) {
+        var list = document.createElement('ol');
+        list.className = 'csshc-counter-list';
+        for (var i = 0; i < 5; i++) {
+          var li = document.createElement('li');
+          li.textContent = 'item ' + (i + 1);
+          if (i === 2) { li.className = 'csshc-counter'; }
+          list.appendChild(li);
+        }
+        ctx.attach(ctx.slot(role), list, null, role);
+        var bait = list.children[2];
+        listOf.set(bait, list);
+        remember('S12', role, bait);
+        return { node: bait, attached: true };
+      },
+      snapshot: function (ctx, node) {
+        var list = listOf.get(node);
+        var order = [];
+        var count = 0;
+        if (list) {
+          var items = list.querySelectorAll('li');
+          count = items.length;
+          for (var i = 0; i < items.length; i++) { order.push(i + 1); }
+        }
+        return { numbers: order, count: count };
+      },
+      verdict: function (fx, ctx) {
+        var ext = fx.phaseB.external || 0;
+        var before = fx.phaseB.baseline || {};
+        var after = fx.phaseB.afterDetach || {};
+        var final = fx.phaseB.snapshot || {};
+        var evidence = 'S12 ext=' + ext + ' items ' + (before.count || 0) + '→' + (final.count || 0) +
+          ' nums=[' + (final.numbers || []).join(',') + ']';
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the middle item.' }; }
+        if (!rulePresent(ctx, built['S12:A'])) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-counter, reload, and run again.' };
+        }
+        if ((after.numbers || []).join('|') !== (final.numbers || []).join('|')) {
+          return { verdict: 'FAIL', evidence, note: 'The list numbering changed after the probe.' };
+        }
+        return { verdict: 'PASS', evidence, note: 'Final numbers are the page’s own post-removal sequence.' };
+      }
+    },
+
+    {
+      id: 'S13', kind: 'filtered', title: 'Infinite CSS animation',
+      expect: 'A filtered probe must not restart the infinite animation.',
+      needsRule: ['.csshc-anim'], windowMs: 1000, phaseA: 'sync', settleMs: 300,
+      build: function (ctx, role) {
+        var node = document.createElement('div');
+        node.className = 'csshc-anim';
+        node.textContent = 'S13 animated';
+        remember('S13', role, node);
+        return node;
+      },
+      events: function (ctx, role, node) {
+        return { types: ['animationstart', 'animationiteration', 'animationend', 'animationcancel'], target: node };
+      },
+      snapshot: function (ctx, node) { return ctx.visualProbe(node); },
+      verdict: function (fx, ctx) {
+        var ext = fx.phaseB.external || 0;
+        var e = fx.phaseB.events || {};
+        var a = fx.phaseA.events || {};
+        var final = fx.phaseB.snapshot || {};
+        var evidence = 'S13 ext=' + ext + ' start=' + (e.animationstart || 0) + ' iter=' + (e.animationiteration || 0) +
+          ' anim=' + (fx.phaseB.baseline ? fx.phaseB.baseline.animations : '—') + '; A ' + (a.animationstart || 0);
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the fixture is a browser control.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the animated card.' }; }
+        if (!rulePresent(ctx, built['S13:A'])) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-anim, reload, and run again.' };
+        }
+        if ((e.animationstart || 0) > 0) {
+          return { verdict: 'FAIL', evidence, note: 'The infinite animation restarted after the probe.' };
+        }
+        return { verdict: 'PASS', evidence, note: 'No animation start event in the probe window.' };
+      }
+    },
+
+    {
+      id: 'S14', kind: 'filtered', title: 'Modal dialog removed',
+      expect: 'The page’s own removal ends modality; reinsertion must not restore it.',
+      needsRule: ['.csshc-dialog'], windowMs: 1500, phaseA: 'sync', exclusive: true,
+      build: function (ctx, role) {
+        var dialog = document.createElement('dialog');
+        dialog.className = 'csshc-dialog';
+        var p = document.createElement('p');
+        p.textContent = 'S14 modal dialog';
+        dialog.appendChild(p);
+        remember('S14', role, dialog);
+        return dialog;
+      },
+      setup: function (ctx, role, node) {
+        if (node.showModal && !node.open) {
+          try { node.showModal(); } catch (err) { /* already open or unsupported */ }
+        }
+      },
+      events: function (ctx, role, node) {
+        return { types: ['close', 'toggle', 'cancel'], target: node };
+      },
+      snapshot: function (ctx, node) {
+        var modal = false;
+        try { modal = node.matches(':modal'); } catch (err) { modal = false; }
+        return {
+          open: !!node.open,
+          modal: modal,
+          display: ctx.display(node),
+          connected: !!node.isConnected
+        };
+      },
+      verdict: function (fx, ctx) {
+        var ext = fx.phaseB.external || 0;
+        var before = fx.phaseB.baseline || {};
+        var final = fx.phaseB.snapshot || {};
+        var e = fx.phaseB.events || {};
+        var a = fx.phaseA.events || {};
+        var evidence = 'S14 ext=' + ext + ' animStart=' + (e.animationstart || 0) +
+          ' close=' + ((e.close || 0) + (e.toggle || 0)) + ' modal=' + final.modal + '; A modal=' +
+          (fx.phaseA.snapshot ? fx.phaseA.snapshot.modal : '?');
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the dialog is still opened by the page for Phase A.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the dialog.' }; }
+        if (!rulePresent(ctx, built['S14:A'])) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-dialog, reload, and run again.' };
+        }
+        if (final.modal) {
+          return { verdict: 'FAIL', evidence, note: 'The dialog re-entered the top layer after removal.' };
+        }
+        return { verdict: 'PASS', evidence, note: 'No modal re-entry in the probe window; the page’s own removal ended modality.' };
+      }
+    },
+
+    {
+      id: 'S15', kind: 'filtered', title: 'Open popover removed',
+      expect: 'Removing the popover card closes it; reinsertion must not reopen it.',
+      needsRule: ['.csshc-pop'], windowMs: 1500, phaseA: 'sync', exclusive: true,
+      build: function (ctx, role) {
+        var pop = document.createElement('div');
+        pop.className = 'csshc-pop';
+        pop.setAttribute('popover', '');
+        pop.textContent = 'S15 popover';
+        remember('S15', role, pop);
+        return pop;
+      },
+      setup: function (ctx, role, node) {
+        try {
+          if (node.showPopover && !node.matches(':popover-open')) { node.showPopover(); }
+        } catch (err) { /* unsupported or not allowed */ }
+      },
+      events: function (ctx, role, node) {
+        return { types: ['beforetoggle', 'toggle'], target: node };
+      },
+      snapshot: function (ctx, node) {
+        var open = false;
+        try { open = node.matches(':popover-open'); } catch (err) { open = false; }
+        return { open: open, display: ctx.display(node), connected: !!node.isConnected };
+      },
+      verdict: function (fx, ctx) {
+        var ext = fx.phaseB.external || 0;
+        var before = fx.phaseB.baseline || {};
+        var final = fx.phaseB.snapshot || {};
+        var e = fx.phaseB.events || {};
+        var evidence = 'S15 ext=' + ext + ' animStart=' + (e.animationstart || 0) +
+          ' popOpen ' + before.open + '→' + final.open;
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the popover is still opened for Phase A.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the popover.' }; }
+        if (!rulePresent(ctx, built['S15:A'])) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-pop, reload, and run again.' };
+        }
+        if (final.open) {
+          return { verdict: 'FAIL', evidence, note: 'The popover reopened after being removed.' };
+        }
+        return { verdict: 'PASS', evidence, note: 'The popover stayed closed; the page’s own removal ended its open state.' };
+      }
+    },
+
+    {
+      id: 'S22', kind: 'filtered', title: 'Canvas and ResizeObserver',
+      expect: 'A filtered probe must not resize the canvas, invalidate its bitmap, or create an RO loop.',
+      needsRule: ['.csshc-canvas'], windowMs: 1500, phaseA: 'sync', settleMs: 500,
+      build: function (ctx, role) {
+        var box = document.createElement('div');
+        box.className = 'csshc-canvas-box csshc-canvas';
+        var canvas = document.createElement('canvas');
+        canvas.width = 120;
+        canvas.height = 80;
+        var context = null;
+        try { context = canvas.getContext('2d', { willReadFrequently: true }); } catch (err) { context = null; }
+        box.appendChild(canvas);
+        ctx.attach(ctx.slot(role), box, null, role);
+        var info = { canvas: canvas, context: context, probe: null };
+        info.probe = ctx.roProbe(box, function () {
+          canvas.setAttribute('data-ro', String(info.probe ? info.probe.count : 0));
+        });
+        canvasOf.set(box, info);
+        remember('S22', role, box);
+        drawPixel(info);
+        return { node: box, attached: true };
+      },
+      snapshot: function (ctx, node) {
+        var info = canvasOf.get(node);
+        if (!info) { return {}; }
+        return {
+          ro: info.probe ? info.probe.count : 0,
+          width: info.canvas.width,
+          height: info.canvas.height,
+          px: pixelHash(info),
+          draws: info.canvas.getAttribute('data-draws') || '0',
+          display: ctx.display(info.canvas)
+        };
+      },
+      verdict: function (fx, ctx) {
+        var ext = fx.phaseB.external || 0;
+        var before = fx.phaseB.baseline || {};
+        var after = fx.phaseB.afterDetach || {};
+        var final = fx.phaseB.snapshot || {};
+        var a = fx.phaseA || {};
+        var errs = ctx.errorsSince(fx.timings.startedAt);
+        var evidence = 'S22 ext=' + ext + ' ro=' + final.ro + ' px=' + final.px + ' err=' + errs.length +
+          '; A ' + (a.snapshot ? a.snapshot.ro : '?');
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the canvas is a browser control.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the canvas box.' }; }
+        if (!rulePresent(ctx, built['S22:A'])) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-canvas, reload, and run again.' };
+        }
+        if (errs.length) {
+          return { verdict: 'FAIL', evidence, note: 'A window error occurred during the canvas scenario.' };
+        }
+        if (final.width !== after.width || final.height !== after.height || final.px !== after.px) {
+          return { verdict: 'FAIL', evidence, note: 'The canvas bitmap or backing size changed after the probe.' };
+        }
+        return { verdict: 'PASS', evidence, note: 'Bitmap and backing size match the page’s own removal state; RO count is reported.' };
+      }
+    },
+
+    {
+      id: 'S30', kind: 'unfiltered', title: 'Pending transition after a visible probe',
+      expect: 'A visible linger element with a pending transition; A-rm decides whether the probe can leave a transition behind.',
+      windowMs: 1500, phaseA: 'rm', exclusive: true,
+      build: function () { return null; },
+      run: async function (ctx, result) {
+        function makeLinger(role) {
+          var node = document.createElement('div');
+          node.className = 'csshc-linger';
+          node.textContent = 'S30 linger ' + role;
+          ctx.attach(ctx.slot(role), node, null, role);
+          return node;
+        }
+        built['S30:A'] = makeLinger('A');
+        var a = built['S30:A'];
+        a.classList.add('csshc-linger-hot');
+        result.phaseA.status = 'running';
+        await ctx.wait(50);
+        result.phaseA.baseline = ctx.visualProbe(a);
+        var recA = ctx.events(['transitionrun', 'transitionstart', 'transitionend', 'transitioncancel'], a);
+        var aEntry = ctx.detach(a, 'A');
+        result.phaseA.afterDetach = ctx.visualProbe(a);
+        ctx.ownInsert(aEntry.target, a, aEntry.next);
+        result.phaseA.snapshot = ctx.visualProbe(a);
+        ctx.detach(a, 'A');
+        await ctx.wait(700);
+        result.phaseA.events = recA.counts;
+        recA.stop();
+        result.phaseA.status = 'done';
+        result.phaseA.note = 'A-rm: detach → insert → snapshot → remove, then 700 ms settle';
+
+        var b = makeLinger('B');
+        b.classList.add('csshc-linger-hot');
+        result.phaseB.status = 'running';
+        await ctx.wait(50);
+        result.phaseB.baseline = ctx.visualProbe(b);
+        var recB = ctx.events(['transitionrun', 'transitionstart', 'transitionend', 'transitioncancel'], b);
+        ctx.detach(b, 'B');
+        result.phaseB.afterDetach = ctx.visualProbe(b);
+        var timing = await ctx.window(1500);
+        result.phaseB.status = 'done';
+        result.phaseB.snapshot = ctx.visualProbe(b);
+        result.phaseB.events = recB.counts;
+        recB.stop();
+        result.phaseB.elapsedMs = timing.elapsedMs;
+        result.phaseB.windowMs = 1500;
+        result.phaseB.external = ctx.insertionRecords(b).length;
+        result.phaseB.insertions = result.phaseB.external;
+        result.phaseB.controlExternal = 0;
+        built['S30:B'] = b;
+        ctx.log('SNAPSHOT', 'S30 B window ' + timing.elapsedMs + ' ms; external=' + result.phaseB.external);
+      },
+      verdict: function (fx, ctx) {
+        var ext = fx.phaseB.external || 0;
+        var b = eventPair(fx.phaseB.events);
+        var a = eventPair(fx.phaseA.events);
+        var final = fx.phaseB.snapshot || {};
+        var evidence = 'S30 ext=' + ext + ' tr=' + b.run + '/' + b.end + ' color=' +
+          (fx.phaseB.baseline ? fx.phaseB.baseline.color : '—') + '; A tr=' + a.run + '/' + a.end;
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the visible linger element.' }; }
+        if (a.run > 0 || a.end > 0) {
+          return { verdict: 'VERIFY', evidence, note: 'Phase A itself shows transition activity after the synchronous remove; the claim is unsettled.' };
+        }
+        if (b.run > 0 || b.end > 0) {
+          return { verdict: 'FAIL', evidence, note: 'The probe left a transition event behind while Phase A was clean.' };
+        }
+        return { verdict: 'PASS', evidence, note: 'No linger in either the A-rm baseline or the measured window.' };
+      }
+    }
+  ]);
+})();
+</script>
+
+</body>
+</html>

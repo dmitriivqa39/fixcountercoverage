@@ -1,0 +1,11 @@
+.playwright-mcp/
+*.log
+*.tmp
+*.png
+*.webm
+*.zip
+.DS_Store
+Thumbs.db
+node_modules/
+__pycache__/
+.venv/

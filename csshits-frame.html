@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CssHitsCounter lab — frame child</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="assets/lab.css?v=2">
+</head>
+<body class="frame-page">
+
+<div class="banner err" id="frame-file-banner" hidden>
+  <strong>file://</strong> — this frame cannot receive the content script.
+</div>
+
+<div class="container">
+  <header class="page-head">
+    <h1>Frame child</h1>
+    <p class="lede">
+      This page is the same-origin child fixture for F01/F05. It owns its own raw canary,
+      ledger, MutationObserver, select sequence, 50 ms sampler, and 30 s guard. It posts to
+      the exact parent with a unique run id and does nothing when opened directly.
+    </p>
+    <p class="url-line">
+      status: <span class="mono" id="frame-status">waiting</span>
+    </p>
+  </header>
+
+  <section class="card">
+    <h2>Protocol state</h2>
+    <div class="row">
+      <span class="label">Run id</span>
+      <span class="value mono" id="frame-run">—</span>
+    </div>
+    <div class="row">
+      <span class="label">Child raw canary</span>
+      <span class="value"><span class="badge warn" id="frame-canary">checking</span></span>
+    </div>
+    <div class="row">
+      <span class="label">External insertions</span>
+      <span class="value mono" id="frame-ext">0</span>
+    </div>
+    <p class="sub" id="frame-note">
+      Opened directly? This page is inert: it will not run a scenario without a parent
+      <code>csshits-frame-cmd</code>.
+    </p>
+  </section>
+
+  <section class="card">
+    <h2>Fixtures</h2>
+    <div id="mount-a" hidden></div>
+    <div id="mount-b" hidden></div>
+    <div id="canary-host" hidden></div>
+    <pre id="frame-evidence">waiting for the parent</pre>
+  </section>
+
+  <footer>
+    <p>Frame child · no <code>window.__csshc</code>, no other global.</p>
+  </footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var params = new URLSearchParams(location.search);
+  var RUN = params.get('run') || '';
+  var STARTED = Math.round(performance.now());
+  var ORIGIN = location.origin === 'null' ? '*' : location.origin;
+  var PARENT = window.parent !== window && !!RUN;
+  var expired = false;
+  var readySent = false;
+  var state = {
+    canary: { detected: false, checked: false, insertions: 0, detectedAtMs: null },
+    ledger: new Map(),
+    own: new WeakMap(),
+    a: null,
+    b: null,
+    totalExternal: 0
+  };
+
+  function $(id) { return document.getElementById(id); }
+  function text(id, value) {
+    var node = $(id);
+    if (node && node.textContent !== String(value)) { node.textContent = String(value); }
+  }
+  function status(value) { text('frame-status', value); }
+
+  function post(msg, payload) {
+    if (!PARENT) { return; }
+    try {
+      window.parent.postMessage({
+        v: 1, kind: 'csshits-frame', runId: RUN, msg: msg, payload: payload || null
+      }, ORIGIN);
+    } catch (err) { /* parent is gone */ }
+  }
+
+  function ledger(node, role) {
+    var entry = state.ledger.get(node);
+    if (!entry) {
+      entry = { role: role || 'B', external: 0, removedAt: 0, target: null, prev: null, next: null };
+      state.ledger.set(node, entry);
+    }
+    return entry;
+  }
+
+  function ownInsert(parent, node, before) {
+    if (!parent || !node) { return; }
+    state.own.set(node, (state.own.get(node) || 0) + 1);
+    parent.insertBefore(node, before || null);
+  }
+
+  function detach(node, role) {
+    var entry = ledger(node, role);
+    entry.removedAt = Math.round(performance.now());
+    entry.target = node.parentNode;
+    entry.prev = node.previousSibling;
+    entry.next = node.nextSibling;
+    if (node.parentNode) { node.remove(); }
+    return entry;
+  }
+
+  function recordExternal(node, entry) {
+    entry.external++;
+    state.totalExternal++;
+    text('frame-ext', state.totalExternal);
+    if (entry.role === 'canary') {
+      state.canary.detected = true;
+      state.canary.insertions++;
+      if (state.canary.detectedAtMs === null) {
+        state.canary.detectedAtMs = Math.round(performance.now()) - STARTED;
+      }
+      canaryBadge();
+      sendReady();
+    }
+  }
+
+  function consume(records) {
+    for (var i = 0; i < records.length; i++) {
+      var added = records[i].addedNodes;
+      for (var j = 0; j < added.length; j++) {
+        var node = added[j];
+        if (node.nodeType !== 1) { continue; }
+        var pending = state.own.get(node) || 0;
+        if (pending > 0) {
+          if (pending === 1) { state.own.delete(node); } else { state.own.set(node, pending - 1); }
+          continue;
+        }
+        var entry = state.ledger.get(node);
+        if (entry) { recordExternal(node, entry); }
+      }
+    }
+  }
+
+  var observer = new MutationObserver(consume);
+  observer.observe(document, { childList: true, subtree: true });
+
+  function canaryBadge() {
+    var badge = $('frame-canary');
+    if (!badge) { return; }
+    badge.className = 'badge ' + (state.canary.detected ? 'ok' : state.canary.checked ? 'off' : 'warn');
+    badge.textContent = state.canary.detected ? 'detected' : state.canary.checked ? 'not detected' : 'checking';
+  }
+
+  function sendReady() {
+    if (readySent || !PARENT) { return; }
+    readySent = true;
+    status(state.canary.detected ? 'ready (canary detected)' : 'ready (canary off)');
+    post('ready', {
+      detected: state.canary.detected,
+      canaryInsertions: state.canary.insertions,
+      detectedAtMs: state.canary.detectedAtMs,
+      startedAt: STARTED,
+      protocol: location.protocol
+    });
+  }
+
+  function bootCanary() {
+    var node = document.createElement('div');
+    node.className = 'csshc-canary-raw';
+    node.setAttribute('aria-hidden', 'true');
+    ledger(node, 'canary');
+    ownInsert($('canary-host'), node, null);
+    setTimeout(function () { if (node.parentNode) { node.remove(); } }, 60);
+    setTimeout(function () {
+      state.canary.checked = true;
+      canaryBadge();
+      sendReady();
+    }, 3000);
+  }
+
+  function optionState(select) {
+    var selected = [];
+    var options = [];
+    for (var i = 0; i < select.options.length; i++) {
+      var option = select.options[i];
+      options.push({ value: option.value, selected: !!option.selected });
+      if (option.selected) { selected.push(option.value); }
+    }
+    return {
+      index: select.selectedIndex,
+      value: select.value,
+      selected: selected,
+      count: select.options.length,
+      options: options
+    };
+  }
+
+  function makeFixture(mount, role) {
+    var select = document.createElement('select');
+    select.className = 'csshc-select';
+    var placeholder = document.createElement('option');
+    placeholder.value = 'loading';
+    placeholder.textContent = 'Loading…';
+    placeholder.setAttribute('selected', '');
+    placeholder.className = 'csshc-opt';
+    select.appendChild(placeholder);
+    mount.appendChild(select);
+    var info = { select: select, ph: placeholder, role: role };
+    return info;
+  }
+
+  function appendOptions(info) {
+    var select = info.select;
+    var values = ['a', 'b', 'c', 'd'];
+    var options = [];
+    for (var i = 0; i < values.length; i++) {
+      var option = document.createElement('option');
+      option.value = values[i];
+      option.textContent = values[i].toUpperCase();
+      select.appendChild(option);
+      options.push(option);
+    }
+    options[2].selected = true;
+    return options;
+  }
+
+  function snapshot(info) {
+    return optionState(info.select);
+  }
+
+  function evidence(payload) {
+    var pre = $('frame-evidence');
+    if (pre) { pre.textContent = JSON.stringify(payload, null, 2); }
+  }
+
+  function prepare() {
+    if (!state.a) {
+      state.a = makeFixture($('mount-a'), 'A');
+      post('reply', { cmd: 'prepare', ok: true });
+    }
+    return state.a;
+  }
+
+  function phaseA() {
+    var info = prepare();
+    detach(info.ph, 'A');
+    appendOptions(info);
+    var pre = snapshot(info);
+    ownInsert(info.select, info.ph, info.select.firstChild);
+    var during = snapshot(info);
+    detach(info.ph, 'A');
+    var after = snapshot(info);
+    evidence({ phaseA: { pre: pre, during: during, after: after } });
+    post('reply', { cmd: 'phase-a', phaseA: { pre: pre, during: during, after: after } });
+  }
+
+  function wait(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  async function phaseB() {
+    if (state.b) {
+      post('reply', { cmd: 'phase-b', error: 'phase B already ran' });
+      return;
+    }
+    var info = makeFixture($('mount-b'), 'B');
+    state.b = info;
+    detach(info.ph, 'B');
+    appendOptions(info);
+    var pre = snapshot(info);
+    var windowMs = 1200;
+    if (expired) { windowMs = 0; }
+    await wait(windowMs);
+    var final = snapshot(info);
+    var ext = ledger(info.ph, 'B').external;
+    var payload = { phaseB: { pre: pre, final: final, ext: ext, windowMs: windowMs, expired: expired } };
+    evidence(payload);
+    post('reply', { cmd: 'phase-b', phaseB: payload.phaseB });
+  }
+
+  function snapshotNow() {
+    var out = { canary: state.canary, totalExternal: state.totalExternal, protocol: location.protocol };
+    if (state.b) { out.phaseB = snapshot(state.b); }
+    if (state.a) { out.phaseA = snapshot(state.a); }
+    post('reply', { cmd: 'snapshot', state: out });
+  }
+
+  window.addEventListener('message', function (event) {
+    if (event.source !== window.parent) { return; }
+    if (!PARENT) { return; }
+    if (event.origin !== location.origin && location.protocol !== 'file:') { return; }
+    var data = event.data;
+    if (!data || data.v !== 1 || data.kind !== 'csshits-frame-cmd') { return; }
+    if (data.runId !== RUN) { return; }
+    var cmd = data.cmd;
+    try {
+      if (cmd === 'prepare') { prepare(); }
+      else if (cmd === 'phase-a') { phaseA(); }
+      else if (cmd === 'phase-b') { phaseB(); }
+      else if (cmd === 'snapshot') { snapshotNow(); }
+    } catch (err) {
+      post('reply', { cmd: cmd, error: String(err && err.message || err) });
+    }
+  });
+
+  if (location.protocol === 'file:') {
+    var fileBanner = $('frame-file-banner');
+    if (fileBanner) { fileBanner.hidden = false; }
+  }
+
+  text('frame-run', RUN || 'none');
+  bootCanary();
+  setTimeout(function () {
+    expired = true;
+    if (!readySent) { state.canary.checked = true; canaryBadge(); sendReady(); }
+  }, 30000);
+
+  if (!PARENT) {
+    status('opened directly — inert');
+    text('frame-note', 'This child fixture is inert when opened directly. Load it from csshits-frames.html.');
+  }
+})();
+</script>
+
+</body>
+</html>

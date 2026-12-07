@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CssHitsCounter lab — P7 hypotheses</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="assets/lab.css?v=2">
+</head>
+<body data-lab-page="modern">
+
+<div class="banner err" id="file-banner" hidden>
+  <strong>Opened over file://.</strong> The AdGuard content script does not run on
+  <code>file:</code> pages; every scenario will report NOT DETECTED. Serve the folder:
+  <code>python -m http.server 8000</code>, then open
+  <code>http://localhost:8000/csshits-modern.html</code>.
+</div>
+<noscript>
+  <div class="banner warn">
+    This lab needs JavaScript: it builds the fixtures, runs the passive suite, and renders
+    the verdicts.
+  </div>
+</noscript>
+
+<div class="container">
+
+  <header class="page-head">
+    <h1>P7 hypotheses</h1>
+    <p class="lede">
+      SPA route removals, contenteditable, selection, scroll, fullscreen, IntersectionObserver,
+      ResizeObserver, aria-live and IME. Real synchronous and persistent state only; H26 is
+      post-run interactive because fullscreen needs a click.
+    </p>
+    <p class="url-line">
+      <span class="badge off" id="publish-badge">not published</span>
+      Results publish to <code>localStorage</code> on this origin after a run.
+      Add this page's rules, <strong>reload</strong>, then run once.
+    </p>
+  </header>
+
+  <section class="card" aria-labelledby="status-title">
+    <h2 id="status-title">Counter status</h2>
+    <div class="row">
+      <span class="label">Page raw canary</span>
+      <span class="value"><span class="badge warn" id="canary-badge">checking</span></span>
+    </div>
+    <div class="row">
+      <span class="label">External insertions observed</span>
+      <span class="value mono" id="ext-count">0</span>
+    </div>
+    <div class="row">
+      <span class="label">Last event</span>
+      <span class="value mono" id="last-event">—</span>
+    </div>
+    <p class="sub mono" id="canary-via">no external reinsertion observed</p>
+  </section>
+
+  <section class="card" aria-labelledby="prereq-title">
+    <h2 id="prereq-title">Before you run</h2>
+    <p>
+      Enable <strong>“Help develop AdGuard filters”</strong> (Options → General →
+      Miscellaneous; older builds: “Collect hits statistics”) or keep the Filtering Log open.
+      Add this page's user rules, then <strong>reload</strong>. One passive run per page load.
+      H26 needs its own click after the suite.
+    </p>
+    <p class="sub">
+      Full prerequisites: <a href="index.html#prereq-title">hub → Prerequisites</a>.
+    </p>
+  </section>
+
+  <section class="card" aria-labelledby="suite-title">
+    <h2 id="suite-title">H-SPA1 … H-IME</h2>
+    <p class="sub">
+      Passive suite plus the post-run H26 fullscreen card. Approx. 13 s with the counter
+      detected; H26 is SKIP until clicked.
+    </p>
+    <div class="controls">
+      <button type="button" id="run-suite">Run all</button>
+      <button class="ghost" type="button" id="stop-suite" disabled>Stop</button>
+      <button class="ghost" type="button" id="copy-page-json">Copy page report</button>
+      <button class="ghost" type="button" id="reload-page">Reload page</button>
+    </div>
+    <div class="progress-wrap">
+      <progress id="suite-progress" max="1" value="0">0 / 0</progress>
+      <span id="progress-text">0 / 0</span>
+      <span class="sub" id="run-hint">One passive run per page load; reload between runs.</span>
+    </div>
+    <p class="headline off" id="page-verdict">No results yet.</p>
+    <p class="sub" id="page-counts">0 total</p>
+    <div id="scenarios"></div>
+    <details id="event-log">
+      <summary>Event log (newest first, fixed 200-row pool)</summary>
+      <ol class="log" id="log-pool"></ol>
+    </details>
+  </section>
+
+  <section class="card" aria-labelledby="rules-title">
+    <h2 id="rules-title">Rules for this page</h2>
+    <p>
+      Add to <strong>AdGuard → Filters → User rules</strong>, one per line, save, reload.
+      <code>HOST</code> is this page's hostname: <code id="rule-host">localhost</code>.
+      Copy buttons emit the real hostname.
+    </p>
+    <div id="rules-groups"></div>
+  </section>
+
+  <section class="card" aria-labelledby="report-title">
+    <h2 id="report-title">Page report JSON</h2>
+    <p class="sub" id="copy-status">Copy the report with the button above.</p>
+    <pre id="copy-fallback" hidden></pre>
+    <details>
+      <summary>Current page payload</summary>
+      <pre id="page-json-pre">{}</pre>
+    </details>
+  </section>
+
+  <footer>
+    <p>
+      CssHitsCounter lab · modern page · static, no build, no external requests.
+      <a href="csshits-frames.html">← Frames</a>
+    </p>
+  </footer>
+
+</div>
+
+<script src="assets/lab.js?v=2"></script>
+<script>
+(function () {
+  'use strict';
+
+  var csshc = window.__csshc;
+  var built = {};
+  var routeInfo = new WeakMap();
+  var slideBoxOf = new WeakMap();
+  var sentinelInfo = new WeakMap();
+  var roInfo = new WeakMap();
+  var liveInfo = new WeakMap();
+
+  function rulePresent(ctx, node) {
+    if (!node) { return false; }
+    return ctx.marker(node) !== '' || ctx.display(node) === 'none';
+  }
+
+  function remember(defId, role, node) {
+    built[defId + ':' + role] = node;
+  }
+
+  function ruleProbe(ctx, role, cls) {
+    var probe = document.createElement('span');
+    probe.className = cls + ' csshc-rule-probe';
+    probe.setAttribute('aria-hidden', 'true');
+    ctx.attach(ctx.slot(role), probe, null, role);
+    return probe;
+  }
+
+  function routeState(select) {
+    return {
+      index: select.selectedIndex,
+      value: select.value,
+      selected: Array.prototype.map.call(select.selectedOptions, function (o) { return o.value; }),
+      count: select.options.length
+    };
+  }
+
+  function makeRouteFixture(ctx, role, cls) {
+    var select = document.createElement('select');
+    select.className = 'csshc-route-select';
+    var values = ['a', 'b', 'c', 'd'];
+    var options = [];
+    for (var i = 0; i < values.length; i++) {
+      var option = document.createElement('option');
+      option.value = values[i];
+      option.textContent = values[i].toUpperCase();
+      if (i === 2) {
+        option.className = cls;
+        option.setAttribute('selected', '');
+      }
+      select.appendChild(option);
+      options.push(option);
+    }
+    ctx.attach(ctx.slot(role), select, null, role);
+    var view = document.createElement('span');
+    view.className = 'csshc-route-view';
+    view.textContent = 'route';
+    ctx.attach(ctx.slot(role), view, null, role);
+    var probe = ruleProbe(ctx, role, cls);
+    var info = { select: select, c: options[2], b: options[1], view: view, probe: probe };
+    routeInfo.set(select, info);
+    return info;
+  }
+
+  // Local helper: the route fixtures always remove C and select B after the removal.
+  function routeCycle(ctx, info, mode) {
+    var entry = { target: info.c.parentNode, next: info.c.nextSibling };
+    ctx.detach(info.c, mode);
+    info.b.selected = true;
+    var pre = routeState(info.select);
+    ctx.attach(entry.target, info.c, entry.next, mode);
+    var during = routeState(info.select);
+    ctx.detach(info.c, mode);
+    var after = routeState(info.select);
+    return { pre: pre, during: during, after: after };
+  }
+
+  csshc.defineAll([
+    {
+      id: 'H-SPA1', kind: 'filtered', title: 'pushState route removes a selected option',
+      expect: 'A persistent select loses the route-removed C; the page selects B. A counter placeholder reinsertion must not leave A selected.',
+      needsRule: ['.csshc-route-opt'], windowMs: 2000, phaseA: 'none',
+      build: function () { return null; },
+      run: async function (ctx, result) {
+        var a = makeRouteFixture(ctx, 'A', 'csshc-route-opt');
+        result.phaseA.status = 'running';
+        result.phaseA.baseline = routeState(a.select);
+        var aCycle = routeCycle(ctx, a, 'A');
+        result.phaseA.pre = aCycle.pre;
+        result.phaseA.during = aCycle.during;
+        result.phaseA.after = aCycle.after;
+        result.phaseA.ruleOk = rulePresent(ctx, a.probe);
+        result.phaseA.status = 'done';
+        result.phaseA.note = 'browser route cycle: C removed, B selected, C reinserted and removed';
+
+        var b = makeRouteFixture(ctx, 'B', 'csshc-route-opt');
+        result.phaseB.status = 'running';
+        result.phaseB.baseline = routeState(b.select);
+        history.pushState({ route: 'spa1' }, '', '#spa-1');
+        b.view.textContent = 'route spa-1';
+        var entry = { target: b.c.parentNode, next: b.c.nextSibling };
+        ctx.detach(b.c, 'B');
+        b.b.selected = true;
+        result.phaseB.afterDetach = routeState(b.select);
+        var timing = await ctx.window(2000);
+        result.phaseB.status = 'done';
+        result.phaseB.snapshot = routeState(b.select);
+        result.phaseB.external = ctx.insertionRecords(b.c).length;
+        result.phaseB.insertions = result.phaseB.external;
+        result.phaseB.windowMs = 2000;
+        result.phaseB.elapsedMs = timing.elapsedMs;
+        result.phaseB.controlExternal = 0;
+        built['H-SPA1:B'] = b.c;
+        ctx.log('SNAPSHOT', 'H-SPA1 ext=' + result.phaseB.external + ' idx=' + result.phaseB.snapshot.index);
+      },
+      verdict: function (fx, ctx) {
+        var a = fx.phaseA || {};
+        var b = fx.phaseB || {};
+        var pre = b.afterDetach || {};
+        var final = b.snapshot || {};
+        var ext = b.external || 0;
+        var evidence = 'H-SPA1 ext=' + ext + ' idx ' + pre.index + '→' + final.index +
+          ' change=0; A ' + (a.pre ? a.pre.index + '→' + a.during.index + '→' + a.after.index : 'n/a');
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A still records the route cycle.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the route-removed option.' }; }
+        if (!a.ruleOk) {
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-route-opt, reload, and run again.' };
+        }
+        if (pre.index === 1 && final.index === 0) {
+          return { verdict: 'FAIL', evidence, note: 'The route intended B (idx 1), but the probe left A (idx 0) selected.' };
+        }
+        if (pre.index === final.index) {
+          return { verdict: 'PASS', evidence, note: 'The route-selected B survived the probe window.' };
+        }
+        return { verdict: 'VERIFY', evidence, note: 'Unexpected route selection sequence.' };
+      }
+    },
+
+    {
+      id: 'H-SPA2', kind: 'filtered', title: 'popstate back to the previous route',
+      expect: 'Returning with popstate must not crash or reset the route selection further.',
+      needsRule: ['.csshc-route-opt'], windowMs: 1000, phaseA: 'none',
+      build: function () { return null; },
+      run: async function (ctx, result) {
+        var a = makeRouteFixture(ctx, 'A', 'csshc-route-opt');
+        result.phaseA.status = 'running';
+        result.phaseA.baseline = routeState(a.select);
+        var aCycle = routeCycle(ctx, a, 'A');
+        result.phaseA.pre = aCycle.pre;
+        result.phaseA.during = aCycle.during;
+        result.phaseA.after = aCycle.after;
+        result.phaseA.ruleOk = rulePresent(ctx, a.probe);
+        result.phaseA.status = 'done';
+
+        var b = makeRouteFixture(ctx, 'B', 'csshc-route-opt');
+        result.phaseB.status = 'running';
+        result.phaseB.baseline = routeState(b.select);
+        history.pushState({ route: 'spa2' }, '', '#spa-2');
+        b.view.textContent = 'route spa-2';
+        ctx.detach(b.c, 'B');
+        b.b.selected = true;
+        result.phaseB.afterDetach = routeState(b.select);
+        await ctx.wait(200);
+        history.back();
+        await ctx.wait(600);
+        result.phaseB.status = 'done';
+        result.phaseB.snapshot = routeState(b.select);
+        result.phaseB.external = ctx.insertionRecords(b.c).length;
+        result.phaseB.insertions = result.phaseB.external;
+        result.phaseB.windowMs = 1000;
+        result.phaseB.elapsedMs = 800;
+        result.phaseB.controlExternal = 0;
+        result.phaseB.events = { errors: ctx.errorsSince(result.timings.startedAt).length };
+        built['H-SPA2:B'] = b.c;
+        ctx.log('SNAPSHOT', 'H-SPA2 idx=' + result.phaseB.snapshot.index + ' ext=' + result.phaseB.external);
+      },
+      verdict: function (fx, ctx) {
+        var b = fx.phaseB || {};
+        var pre = b.afterDetach || {};
+        var final = b.snapshot || {};
+        var errors = (b.events && b.events.errors) || 0;
+        var evidence = 'H-SPA2 ext=' + (b.external || 0) + ' idx=' + pre.index + '→' + final.index + ' errors=' + errors;
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
+        if (!fx.phaseA.ruleOk) { return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-route-opt, reload, and run again.' }; }
+        if ((b.external || 0) < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the route-removed option.' }; }
+        if (errors > 0) { return { verdict: 'FAIL', evidence, note: 'A window error occurred during the popstate scenario.' }; }
+        if (pre.index === final.index) {
+          return { verdict: 'PASS', evidence, note: 'popstate did not crash or add another reset beyond the route’s own removal.' };
+        }
+        return { verdict: 'FAIL', evidence, note: 'popstate left a different selection than the route’s own removal.' };
+      }
+    },
+
+    {
+      id: 'H30', kind: 'filtered', title: 'Contenteditable caret',
+      expect: 'The page’s own removal loses focus; the probe must not change the post-removal caret/selection state.',
+      needsRule: ['.csshc-ce-edit'], windowMs: 1000, phaseA: 'sync', exclusive: true,
+      build: function (ctx, role) {
+        var node = document.createElement('div');
+        node.className = 'csshc-ce-edit';
+        node.setAttribute('contenteditable', 'true');
+        node.textContent = 'editable text';
+        remember('H30', role, node);
+        return node;
+      },
+      setup: function (ctx, role, node) {
+        node.focus();
+        try {
+          var range = document.createRange();
+          range.setStart(node.firstChild, 3);
+          range.collapse(true);
+          var selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+        } catch (err) { /* selection unsupported */ }
+      },
+      snapshot: function (ctx, node) {
+        var selection = window.getSelection();
+        var active = document.activeElement;
+        return {
+          active: active && active.className === 'csshc-ce-edit',
+          rangeCount: selection ? selection.rangeCount : 0,
+          anchorOffset: selection && selection.anchorOffset != null ? selection.anchorOffset : -1,
+          focusOffset: selection && selection.focusOffset != null ? selection.focusOffset : -1
+        };
+      },
+      verdict: function (fx, ctx) {
+        var ext = fx.phaseB.external || 0;
+        var pre = fx.phaseB.afterDetach || {};
+        var final = fx.phaseB.snapshot || {};
+        var a = fx.phaseA || {};
+        var evidence = 'H30 ext=' + ext + ' caret ' + pre.anchorOffset + '→' + final.anchorOffset +
+          ' active=' + final.active + '; A ' + (a.snapshot ? a.snapshot.anchorOffset : 'n/a');
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is the browser baseline.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the editable.' }; }
+        if (!rulePresent(ctx, built['H30:A'])) { return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-ce-edit, reload, and run again.' }; }
+        if (pre.anchorOffset === final.anchorOffset && pre.rangeCount === final.rangeCount) {
+          return { verdict: 'PASS', evidence, note: 'Post-removal caret state matched; focus loss was from the page’s own removal.' };
+        }
+        return { verdict: 'FAIL', evidence, note: 'The probe changed the post-removal caret/selection state.' };
+      }
+    },
+
+    {
+      id: 'H9', kind: 'filtered', title: 'Selection resurfacing',
+      expect: 'The probe must not restore or resurface a stale selection after the page removes the paragraph.',
+      needsRule: ['.csshc-sel'], windowMs: 1000, phaseA: 'sync', exclusive: true,
+      build: function (ctx, role) {
+        var node = document.createElement('p');
+        node.className = 'csshc-sel';
+        node.textContent = 'selection text';
+        remember('H9', role, node);
+        return node;
+      },
+      setup: function (ctx, role, node) {
+        try {
+          var range = document.createRange();
+          range.setStart(node.firstChild, 2);
+          range.setEnd(node.firstChild, 7);
+          var selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+        } catch (err) { /* selection unsupported */ }
+      },
+      snapshot: function (ctx, node) {
+        var selection = window.getSelection();
+        return {
+          rangeCount: selection ? selection.rangeCount : 0,
+          anchorOffset: selection && selection.anchorOffset != null ? selection.anchorOffset : -1,
+          focusOffset: selection && selection.focusOffset != null ? selection.focusOffset : -1
+        };
+      },
+      verdict: function (fx, ctx) {
+        var ext = fx.phaseB.external || 0;
+        var pre = fx.phaseB.afterDetach || {};
+        var final = fx.phaseB.snapshot || {};
+        var evidence = 'H9 ext=' + ext + ' sel ' + pre.anchorOffset + '-' + pre.focusOffset +
+          '→' + final.anchorOffset + '-' + final.focusOffset;
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the browser baseline is still recorded.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the paragraph.' }; }
+        if (!rulePresent(ctx, built['H9:A'])) { return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-sel, reload, and run again.' }; }
+        if (pre.rangeCount === final.rangeCount && pre.anchorOffset === final.anchorOffset &&
+          pre.focusOffset === final.focusOffset) {
+          return { verdict: 'PASS', evidence, note: 'No selection resurfacing after the page’s own removal.' };
+        }
+        return { verdict: 'FAIL', evidence, note: 'The probe changed the post-removal selection state.' };
+      }
+    },
+
+    {
+      id: 'H10', kind: 'filtered', title: 'Scroll-snap and anchor drift',
+      expect: 'Removing a slide item must not change the scroll position beyond the page’s own removal.',
+      needsRule: ['.csshc-slide'], windowMs: 1500, phaseA: 'sync',
+      build: function (ctx, role) {
+        var box = document.createElement('div');
+        box.className = 'csshc-slide-box';
+        var bait = null;
+        for (var i = 0; i < 6; i++) {
+          var item = document.createElement('span');
+          item.className = 'csshc-slide-item' + (i === 2 ? ' csshc-slide' : '');
+          item.textContent = 'slide ' + (i + 1);
+          box.appendChild(item);
+          if (i === 2) { bait = item; }
+        }
+        ctx.attach(ctx.slot(role), box, null, role);
+        slideBoxOf.set(bait, box);
+        remember('H10', role, bait);
+        return { node: bait, attached: true };
+      },
+      setup: function (ctx, role, node) {
+        var box = slideBoxOf.get(node);
+        if (box) { box.scrollLeft = 60; }
+      },
+      snapshot: function (ctx, node) {
+        var box = slideBoxOf.get(node);
+        return {
+          scrollLeft: box ? Math.round(box.scrollLeft) : -1,
+          scrollWidth: box ? Math.round(box.scrollWidth) : -1
+        };
+      },
+      verdict: function (fx, ctx) {
+        var ext = fx.phaseB.external || 0;
+        var pre = fx.phaseB.afterDetach || {};
+        var final = fx.phaseB.snapshot || {};
+        var evidence = 'H10 ext=' + ext + ' scroll ' + pre.scrollLeft + '→' + final.scrollLeft;
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the slide item.' }; }
+        if (!rulePresent(ctx, built['H10:A'])) { return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-slide, reload, and run again.' }; }
+        if (pre.scrollLeft === final.scrollLeft) {
+          return { verdict: 'PASS', evidence, note: 'Scroll position matched the page’s own removal state.' };
+        }
+        return { verdict: 'FAIL', evidence, note: 'The scroll position drifted after the probe.' };
+      }
+    },
+
+    {
+      id: 'H26', kind: 'filtered', title: 'Fullscreen container (interactive)',
+      expect: 'Fullscreen needs a click. After requesting it, removing the container must not re-enter fullscreen.',
+      needsRule: ['.csshc-fs'], windowMs: 2000, phaseA: 'none', interactive: true,
+      build: function () { return null; },
+      postRender: function (def, card) {
+        var row = document.createElement('div');
+        row.className = 'controls';
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'ghost tiny';
+        button.textContent = 'Run H26 (needs a click)';
+        button.addEventListener('click', function () {
+          button.disabled = true;
+          button.textContent = 'H26 running…';
+          window.__csshc.run('H26');
+        });
+        row.appendChild(button);
+        row.appendChild(document.createTextNode(' Post-run interactive; one click per load.'));
+        card.appendChild(row);
+      },
+      run: async function (ctx, result) {
+        var node = document.createElement('div');
+        node.className = 'csshc-fs';
+        node.textContent = 'H26 fullscreen';
+        ctx.attach(ctx.slot('B'), node, null, 'B');
+        built['H26:B'] = node;
+        var request = null;
+        try {
+          if (node.requestFullscreen) { request = node.requestFullscreen(); }
+        } catch (err) { request = null; }
+        if (!request) {
+          result.phaseB.status = 'skipped';
+          result.phaseB.snapshot = { reason: 'fullscreen unavailable' };
+          result.skip = true;
+          return;
+        }
+        try {
+          await request;
+        } catch (err) {
+          result.phaseB.status = 'skipped';
+          result.phaseB.snapshot = { reason: 'fullscreen denied: ' + String(err && err.name || err) };
+          result.skip = true;
+          return;
+        }
+        if (document.fullscreenElement !== node) {
+          result.phaseB.status = 'skipped';
+          result.phaseB.snapshot = { reason: 'not the fullscreen element' };
+          result.skip = true;
+          return;
+        }
+        var events = ctx.events(['fullscreenchange', 'fullscreenerror'], document);
+        result.phaseB.baseline = { fullscreen: true };
+        ctx.detach(node, 'B');
+        await ctx.wait(2000);
+        result.phaseB.status = 'done';
+        result.phaseB.snapshot = {
+          fullscreen: !!document.fullscreenElement,
+          changes: events.counts.fullscreenchange || 0,
+          errors: events.counts.fullscreenerror || 0
+        };
+        events.stop();
+        result.phaseB.external = ctx.insertionRecords(node).length;
+        result.phaseB.insertions = result.phaseB.external;
+        result.phaseB.windowMs = 2000;
+        result.phaseB.elapsedMs = 2000;
+        result.phaseB.controlExternal = 0;
+        try { if (document.fullscreenElement) { await document.exitFullscreen(); } } catch (err) { /* ignore */ }
+        ctx.log('SNAPSHOT', 'H26 fullscreen=' + result.phaseB.snapshot.fullscreen + ' ext=' + result.phaseB.external);
+      },
+      verdict: function (fx, ctx) {
+        if (fx.skip || (fx.phaseB && fx.phaseB.status === 'skipped')) {
+          var reason = fx.phaseB && fx.phaseB.snapshot ? fx.phaseB.snapshot.reason : 'denied';
+          return { verdict: 'SKIP', evidence: 'H26 skipped: ' + reason, note: 'Fullscreen was unavailable or denied; run from the card button on a user gesture.' };
+        }
+        var s = fx.phaseB.snapshot || {};
+        var evidence = 'H26 ext=' + (fx.phaseB.external || 0) + ' fs=' + s.fullscreen + ' changes=' + (s.changes || 0);
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; fullscreen behaviour is still recorded.' }; }
+        if ((fx.phaseB.external || 0) < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the fullscreen container.' }; }
+        if (s.fullscreen) { return { verdict: 'FAIL', evidence, note: 'The container re-entered fullscreen after removal.' }; }
+        return { verdict: 'PASS', evidence, note: 'No fullscreen re-entry after the page’s own removal.' };
+      }
+    },
+
+    {
+      id: 'H33', kind: 'filtered', title: 'IntersectionObserver sentinel',
+      expect: 'The probe must not create an intersecting callback after the page removes the sentinel.',
+      needsRule: ['.csshc-sentinel'], windowMs: 1000, phaseA: 'sync', settleMs: 300,
+      build: function (ctx, role) {
+        var node = document.createElement('div');
+        node.className = 'csshc-sentinel';
+        node.textContent = 'IO sentinel';
+        remember('H33', role, node);
+        return node;
+      },
+      setup: function (ctx, role, node) {
+        if (typeof IntersectionObserver === 'undefined') { return; }
+        var info = { count: 0, intersecting: 0 };
+        var observer = new IntersectionObserver(function (entries) {
+          info.count += entries.length;
+          for (var i = 0; i < entries.length; i++) { if (entries[i].isIntersecting) { info.intersecting++; } }
+        });
+        observer.observe(node);
+        sentinelInfo.set(node, { observer: observer, info: info });
+      },
+      snapshot: function (ctx, node) {
+        var record = sentinelInfo.get(node);
+        return record ? { io: record.info.count, intersecting: record.info.intersecting } : { io: 0, intersecting: 0 };
+      },
+      verdict: function (fx, ctx) {
+        var ext = fx.phaseB.external || 0;
+        var final = fx.phaseB.snapshot || {};
+        var evidence = 'H33 ext=' + ext + ' io=' + (final.io || 0) + ' intersecting=' + (final.intersecting || 0);
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the IO baseline is still recorded.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the sentinel.' }; }
+        if (!rulePresent(ctx, built['H33:A'])) { return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-sentinel, reload, and run again.' }; }
+        if ((final.intersecting || 0) === 0) {
+          return { verdict: 'PASS', evidence, note: 'No intersecting IO callback after the page’s own removal; callbacks are reported.' };
+        }
+        return { verdict: 'FAIL', evidence, note: 'An intersecting IO callback followed the probe.' };
+      }
+    },
+
+    {
+      id: 'H32b', kind: 'filtered', title: 'ResizeObserver churn',
+      expect: 'The probe must not create an RO loop or an unbounded callback count.',
+      needsRule: ['.csshc-ro'], windowMs: 1000, phaseA: 'sync', settleMs: 300,
+      build: function (ctx, role) {
+        var node = document.createElement('div');
+        node.className = 'csshc-ro';
+        node.textContent = 'RO box';
+        remember('H32b', role, node);
+        return node;
+      },
+      setup: function (ctx, role, node) {
+        var probe = ctx.roProbe(node);
+        roInfo.set(node, probe);
+      },
+      snapshot: function (ctx, node) {
+        var probe = roInfo.get(node);
+        return { ro: probe ? probe.count : 0 };
+      },
+      verdict: function (fx, ctx) {
+        var ext = fx.phaseB.external || 0;
+        var pre = fx.phaseB.afterDetach || {};
+        var final = fx.phaseB.snapshot || {};
+        var errors = ctx.errorsSince(fx.timings.startedAt).length;
+        var evidence = 'H32b ext=' + ext + ' ro=' + (final.ro || 0) + ' err=' + errors + '; A ' + (pre.ro || 0);
+        if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the RO baseline is still recorded.' }; }
+        if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the RO box.' }; }
+        if (!rulePresent(ctx, built['H32b:A'])) { return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-ro, reload, and run again.' }; }
+        if (errors > 0) { return { verdict: 'FAIL', evidence, note: 'A window error occurred during the RO scenario.' }; }
+        if ((final.ro || 0) <= (pre.ro || 0) + 2) {
+          return { verdict: 'PASS', evidence, note: 'RO callbacks were bounded and no loop error was observed.' };
+        }
+        return { verdict: 'FAIL', evidence, note: 'The RO callback count kept growing after the probe.' };
+      }
+    },
+
+    {
+      id: 'H34', kind: 'observation', title: 'aria-live announcement',
+      expect: 'Observation only: report the live-region text and timing; not assertable.',
+      info: true, phaseA: 'none',
+      build: function () { return null; },
+      run: async function (ctx, result) {
+        var node = document.createElement('div');
+        node.className = 'csshc-live';
+        node.setAttribute('aria-live', 'polite');
+        node.setAttribute('role', 'status');
+        ctx.attach(ctx.slot('B'), node, null, 'B');
+        var t0 = performance.now();
+        node.textContent = 'H34 announcement';
+        await ctx.wait(1000);
+        result.phaseB.status = 'done';
+        result.phaseB.snapshot = {
+          text: node.textContent,
+          elapsed: Math.round(performance.now() - t0)
+        };
+        liveInfo.set(node, result.phaseB.snapshot);
+      },
+      verdict: function (fx) {
+        var s = fx.phaseB.snapshot || {};
+        return { verdict: 'INFO', evidence: 'H34 text="' + (s.text || '') + '" delay=' + (s.elapsed || 0) + 'ms', note: 'aria-live is an observation; it is not asserted.' };
+      }
+    },
+
+    {
+      id: 'H-IME', kind: 'observation', title: 'Autofill / IME input',
+      expect: 'Observation only: input/change events on an autocomplete=off field; not assertable.',
+      info: true, phaseA: 'none',
+      build: function () { return null; },
+      run: async function (ctx, result) {
+        var input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'csshc-ime';
+        input.setAttribute('autocomplete', 'off');
+        input.setAttribute('aria-label', 'H-IME observation field');
+        ctx.attach(ctx.slot('B'), input, null, 'B');
+        var events = ctx.events(['input', 'change'], input);
+        input.focus();
+        input.value = 'ime sample';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        await ctx.wait(1000);
+        events.stop();
+        result.phaseB.status = 'done';
+        result.phaseB.snapshot = { input: events.counts.input || 0, change: events.counts.change || 0, value: input.value };
+      },
+      verdict: function (fx) {
+        var s = fx.phaseB.snapshot || {};
+        return { verdict: 'INFO', evidence: 'H-IME events=' + ((s.input || 0) + (s.change || 0)) + ' value="' + (s.value || '') + '"', note: 'Autofill/IME is an observation; it is not asserted.' };
+      }
+    }
+  ]);
+})();
+</script>
+
+</body>
+</html>
