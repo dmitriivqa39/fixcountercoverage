@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CssHitsCounter lab — DOM structure, guards, ordering</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/lab.css?v=2">
+<link rel="stylesheet" href="assets/lab.css?v=6">
 </head>
 <body data-lab-page="dom">
 
@@ -55,16 +55,43 @@
     <p class="sub mono" id="canary-via">no external reinsertion observed</p>
   </section>
 
-  <section class="card" aria-labelledby="prereq-title">
+  <section class="card setup-card" id="setup" aria-labelledby="prereq-title">
     <h2 id="prereq-title">Before you run</h2>
-    <p>
-      Enable <strong>“Help develop AdGuard filters”</strong> (Options → General →
-      Miscellaneous; older builds: “Collect hits statistics”) or keep the Filtering Log open.
-      Add this page's user rules, then <strong>reload</strong>. One passive run per page load.
-    </p>
-    <p class="sub">
-      Full prerequisites: <a href="index.html#prereq-title">hub → Prerequisites</a>.
-    </p>
+    <ol class="setup-list">
+      <li>
+        <strong>Serve over http(s).</strong> A <code>file://</code> page gets no content
+        script; serve this folder with <code>python -m http.server 8000</code>.
+        <a href="index.html#prereq-title">Hub prerequisites</a>.
+      </li>
+      <li>
+        <strong>Enable hit statistics.</strong> Turn on “Send statistics for ad filters
+        usage” / “Help develop AdGuard filters” (Options → General → Miscellaneous), or keep
+        the Filtering Log window open. Reload after changing the setting or rules.
+      </li>
+      <li>
+        <strong>Rules this page needs (<span id="setup-rule-count">0</span>).</strong>
+        <div class="setup-rules">
+          <div class="setup-rules-head">
+            <button type="button" id="copy-all-rules">Copy all rules</button>
+            <span class="sub">
+              Host <code id="setup-rule-host">localhost</code> — no port; use
+              <code>localhost</code> locally or <code>dmitriivqa39.github.io</code> on Pages.
+            </span>
+          </div>
+          <div id="setup-rules"></div>
+          <p class="sub">
+            Add to <strong>AdGuard → Filters → User rules</strong>, one per line, save, reload.
+            Full all-page reference: <a href="index.html#rules-title">hub rules</a>.
+          </p>
+
+          <span class="sub" id="copy-status">Copy a rule or the page report with the buttons above.</span>
+          <textarea id="copy-fallback" class="raw" rows="4" readonly hidden></textarea>
+        </div>
+      </li>
+      <li>
+        <strong>Reload and run once.</strong> One passive run per page load; reload between runs.
+      </li>
+    </ol>
   </section>
 
   <section class="card" aria-labelledby="suite-title">
@@ -93,20 +120,8 @@
     </details>
   </section>
 
-  <section class="card" aria-labelledby="rules-title">
-    <h2 id="rules-title">Rules for this page</h2>
-    <p>
-      Add to <strong>AdGuard → Filters → User rules</strong>, one per line, save, reload.
-      <code>HOST</code> is this page's hostname: <code id="rule-host">localhost</code>.
-      Copy buttons emit the real hostname.
-    </p>
-    <div id="rules-groups"></div>
-  </section>
-
   <section class="card" aria-labelledby="report-title">
     <h2 id="report-title">Page report JSON</h2>
-    <p class="sub" id="copy-status">Copy the report with the button above.</p>
-    <pre id="copy-fallback" hidden></pre>
     <details>
       <summary>Current page payload</summary>
       <pre id="page-json-pre">{}</pre>
@@ -123,7 +138,7 @@
 
 </div>
 
-<script src="assets/lab.js?v=2"></script>
+<script src="assets/lab.js?v=6"></script>
 <script>
 (function () {
   'use strict';
@@ -227,7 +242,12 @@
         if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the control was not reinserted either.' }; }
         if (ctl < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'The same-task control was not reinserted; a guard cannot pass.' }; }
         if (ext > 0 || final.connects > 1) {
-          return { verdict: 'FAIL', evidence, note: 'The custom element was reinserted or reconnected.' };
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'The custom element was reinserted or reconnected.',
+            failure: ctx.fail('S16/GUARD_EXT', 'custom element is not reinserted or reconnected (ctl ext ≥ 1)',
+              'ext=' + ext + ' connects=' + final.connects, { selector: '.csshc-ce', detail: 'ctl=' + ctl })
+          };
         }
         return { verdict: 'PASS', evidence, note: 'Custom element ignored; control reinserted.' };
       }
@@ -262,7 +282,12 @@
         if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the control was not reinserted either.' }; }
         if (ctl < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'The control was not reinserted; a guard cannot pass.' }; }
         if (ext > 0 || final.connects > 1) {
-          return { verdict: 'FAIL', evidence, note: 'The div subtree was reinserted and the custom child reconnected.' };
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'The div subtree was reinserted and the custom child reconnected.',
+            failure: ctx.fail('S16b/GUARD_EXT', 'div with a custom child is not reinserted; child connects once',
+              'ext=' + ext + ' connects=' + final.connects, { selector: '.csshc-cediv', detail: 'ctl=' + ctl })
+          };
         }
         return { verdict: 'PASS', evidence, note: 'Restricted subtree kept the div out; child connected only once.' };
       }
@@ -302,7 +327,13 @@
         if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the control was not reinserted either.' }; }
         if (ctl < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'The control was not reinserted; a guard cannot pass.' }; }
         if (ext > 0 || (final.shadowAdds || 0) > 0) {
-          return { verdict: 'FAIL', evidence, note: 'Something was inserted back into the shadow root.' };
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'Something was inserted back into the shadow root.',
+            failure: ctx.fail('S17/GUARD_SHADOW', 'nothing is inserted back into the shadow root',
+              'ext=' + ext + ' shadowAdds=' + (final.shadowAdds || 0),
+              { selector: '.csshc-shadow-bait', detail: 'ctl=' + ctl + '; shadowMutations=' + (final.shadowMutations || 0) })
+          };
         }
         return { verdict: 'PASS', evidence, note: 'Shadow root observed directly; nothing was reinserted into it.' };
       }
@@ -343,7 +374,13 @@
           return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-host, reload, and run again.' };
         }
         if (!final.sameRoot || (final.shadowAdds || 0) > 0) {
-          return { verdict: 'FAIL', evidence, note: 'The shadow tree changed during the probe.' };
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'The shadow tree changed during the probe.',
+            failure: ctx.fail('S18/SHADOW_TREE', 'shadow root identity and children stay intact',
+              'sameRoot=' + final.sameRoot + ' shadowAdds=' + (final.shadowAdds || 0),
+              { selector: '.csshc-host', detail: 'ext=' + ext + '; shadowMutations=' + (final.shadowMutations || 0) })
+          };
         }
         return { verdict: 'PASS', evidence, note: 'Host reinserted; shadow root identity and children stayed intact.' };
       }
@@ -383,6 +420,7 @@
           iframe: ctx.events(['load', 'error'], b.iframe)
         };
         var bNodes = [b.img, b.video, b.iframe];
+        built['S19:B'] = { img: b.img, video: b.video, iframe: b.iframe };
         for (var j = 0; j < bNodes.length; j++) { ctx.detach(bNodes[j], 'B'); }
         ctx.control();
         var timing = await ctx.window(1200);
@@ -419,7 +457,24 @@
         var rulesOk = true;
         for (var i = 0; i < aNodes.length; i++) { if (!rulePresent(ctx, aNodes[i])) { rulesOk = false; } }
         if (!rulesOk) { return { verdict: 'NEEDS-RULE', evidence, note: 'Add the three S19 resource rules, reload, and run again.' }; }
-        if (ext > 0) { return { verdict: 'FAIL', evidence, note: 'An ignored resource tag was reinserted.' }; }
+        if (ext > 0) {
+          var hostname = location.hostname || 'HOST';
+          var s19b = built['S19:B'] || {};
+          var failedResource = (s.img || 0) > 0 ? { tag: 'img', rule: '##.csshc-img', node: s19b.img }
+            : (s.video || 0) > 0 ? { tag: 'video', rule: '##.csshc-video', node: s19b.video }
+              : { tag: 'iframe', rule: '##.csshc-iframe', node: s19b.iframe };
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'An ignored resource tag was reinserted.',
+            failure: ctx.fail('S19/GUARD_RESOURCE', 'ignored resource tags are not reinserted (ctl ext ≥ 1)',
+              'ext(img=' + (s.img || 0) + ',video=' + (s.video || 0) + ',iframe=' + (s.iframe || 0) + ') ctl=' + ctl,
+              {
+                selector: failedResource.tag, element: failedResource.node,
+                rule: hostname + failedResource.rule,
+                detail: 'failed tag=' + failedResource.tag + '; loads=' + ((s.loads && ((s.loads.img || 0) + (s.loads.video || 0) + (s.loads.iframe || 0))) || 0)
+              })
+          };
+        }
         return { verdict: 'PASS', evidence, note: 'No ignored resource tag was reinserted; control reinserted.' };
       }
     },
@@ -447,7 +502,14 @@
         var evidence = 'S20 ext=' + ext + ' ctl=' + ctl;
         if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the control was not reinserted either.' }; }
         if (ctl < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'The control was not reinserted; a guard cannot pass.' }; }
-        if (ext > 0) { return { verdict: 'FAIL', evidence, note: 'The svg root was reinserted.' }; }
+        if (ext > 0) {
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'The svg root was reinserted.',
+            failure: ctx.fail('S20/GUARD_SVG', 'svg root is not reinserted', 'ext=' + ext,
+              { selector: '.csshc-svg', detail: 'ctl=' + ctl })
+          };
+        }
         return { verdict: 'PASS', evidence, note: 'svg root ignored; control reinserted.' };
       }
     },
@@ -551,9 +613,22 @@
         }
         if ((after.order || []).join(',') !== (final.order || []).join(',') ||
           (after.widths || []).join(',') !== (final.widths || []).join(',')) {
-          return { verdict: 'FAIL', evidence, note: 'The remaining rows shifted after the probe.' };
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'The remaining rows shifted after the probe.',
+            failure: ctx.fail('S23/ORDER_SHIFT', 'remaining row order and widths match the page-removal state',
+              'order=[' + (final.order || []).join(',') + '] widths=[' + (final.widths || []).join(',') + ']',
+              { selector: '.csshc-row', detail: 'after removal order=[' + (after.order || []).join(',') + '] widths=[' + (after.widths || []).join(',') + ']' })
+          };
         }
-        if (!restored) { return { verdict: 'FAIL', evidence, note: 'The row was reinserted somewhere other than its saved position.' }; }
+        if (!restored) {
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'The row was reinserted somewhere other than its saved position.',
+            failure: ctx.fail('S23/POSITION', 'row is reinserted at its saved prev/next position',
+              'insertion at saved position=false', { selector: '.csshc-row', detail: 'ext=' + ext + '; records=' + records.length })
+          };
+        }
         return { verdict: 'PASS', evidence, note: 'Row restored at its saved position; remaining row order and widths unchanged.' };
       }
     },
@@ -610,6 +685,7 @@
         result.phaseB.external = total;
         result.phaseB.insertions = total;
         result.phaseB.controlExternal = 0;
+        ctx.currentNode = baits[0];
         ctx.log('SNAPSHOT', 'S24 unique=' + unique + '/40 leftovers=' + leftovers + ' longtasks=' + longtasks.count);
       },
       verdict: function (fx, ctx) {
@@ -624,7 +700,13 @@
         }
         if ((s.unique || 0) === 0) { return { verdict: 'NOT DETECTED', evidence, note: 'None of the 40 baits was reinserted.' }; }
         if (s.unique !== 40 || s.leftovers !== 0) {
-          return { verdict: 'FAIL', evidence, note: 'Fewer than 40 unique baits were reinserted or a bait was left attached.' };
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'Fewer than 40 unique baits were reinserted or a bait was left attached.',
+            failure: ctx.fail('S24/SCALE', '40 unique baits reinserted and no leftovers',
+              'unique=' + (s.unique || 0) + '/40 leftovers=' + (s.leftovers || 0),
+              { selector: '.csshc-bait', element: ctx.currentNode, detail: 'ext=' + (fx.phaseB.external || 0) + '; longtasks=' + ((s.longtasks && s.longtasks.count) || 0) })
+          };
         }
         return { verdict: 'PASS', evidence, note: '40 unique reinsertions, no leftovers; long tasks are reported, not asserted.' };
       }
@@ -720,6 +802,7 @@
         result.phaseB.external = result.phaseB.snapshot.ancestor + result.phaseB.snapshot.nested;
         result.phaseB.insertions = result.phaseB.external;
         result.phaseB.controlExternal = 0;
+        ctx.currentNode = b.nested;
         ctx.log('SNAPSHOT', 'N01 ancestor=' + result.phaseB.snapshot.ancestor + ' nested=' + result.phaseB.snapshot.nested);
       },
       verdict: function (fx, ctx) {
@@ -733,7 +816,15 @@
         if (!rulePresent(ctx, built['N01:A'].ancestor) || !rulePresent(ctx, built['N01:A'].nested)) {
           return { verdict: 'NEEDS-RULE', evidence, note: 'Add both N01 rules, reload, and run again.' };
         }
-        if (!ordered) { return { verdict: 'FAIL', evidence, note: 'The nested bait was reinserted before its ancestor.' }; }
+        if (!ordered) {
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'The nested bait was reinserted before its ancestor.',
+            failure: ctx.fail('N01/ORDER', 'ancestor is reinserted before the nested bait',
+              'ancestorAt=' + s.ancestorAt + ' nestedAt=' + s.nestedAt,
+              { selector: '.csshc-nested', detail: 'ancestor=' + a + ' nested=' + n })
+          };
+        }
         return { verdict: 'PASS', evidence, note: 'Both nodes were reinserted; ancestor first.' };
       }
     },
@@ -759,7 +850,14 @@
         var evidence = 'N02 ext=' + ext + ' ctl=' + ctl + ' connected=' + final.connected;
         if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; the control was not reinserted either.' }; }
         if (ctl < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'The control was not reinserted; a guard cannot pass.' }; }
-        if (ext > 0) { return { verdict: 'FAIL', evidence, note: 'A never-connected bait was reinserted.' }; }
+        if (ext > 0) {
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'A never-connected bait was reinserted.',
+            failure: ctx.fail('N02/GUARD_CONTAINER', 'a bait in a detached container is not reinserted',
+              'ext=' + ext + ' connected=' + final.connected, { selector: '.csshc-incontainer', detail: 'ctl=' + ctl })
+          };
+        }
         return { verdict: 'PASS', evidence, note: 'Never-connected bait was skipped; control reinserted.' };
       }
     },
@@ -815,6 +913,7 @@
         result.phaseB.external = result.phaseB.snapshot.records;
         result.phaseB.insertions = result.phaseB.snapshot.records;
         result.phaseB.controlExternal = 0;
+        ctx.currentNode = b.bait;
         ctx.log('SNAPSHOT', 'N03 records=' + result.phaseB.snapshot.records + ' position=' + result.phaseB.snapshot.position);
       },
       verdict: function (fx, ctx) {
@@ -826,7 +925,13 @@
           return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-reattach, reload, and run again.' };
         }
         if (s.position !== 1 || s.duplicates !== 1) {
-          return { verdict: 'FAIL', evidence, note: 'The page-reattached bait moved or was duplicated.' };
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'The page-reattached bait moved or was duplicated.',
+            failure: ctx.fail('N03/POSITION', 'the page-reattached bait stays at index 1 with one copy',
+              'position=' + s.position + ' duplicates=' + s.duplicates,
+              { selector: '.csshc-reattach', detail: 'ext=' + ext + '; records=' + s.records })
+          };
         }
         if (ext >= 1) {
           return {
@@ -843,7 +948,7 @@
 
     {
       id: 'N04', kind: 'filtered', title: '30-deep chain removed',
-      expect: 'All 30 nested nodes are reinserted in ancestor-first order without an error.',
+      expect: 'The removed chain root is reinserted with its 30 descendant nodes intact in ancestor-first order, without an error.',
       needsRule: ['.csshc-deep'], windowMs: 3000, phaseA: 'none',
       build: function () { return null; },
       run: async function (ctx, result) {
@@ -859,53 +964,89 @@
           return { nodes: nodes, parents: parents, nexts: nexts };
         }
 
+        // The contract is one removed root: the collector collects the root,
+        // the counter reinserts it, and the descendants come with it. Detaching
+        // every node individually would measure per-node records, not the
+        // counter's root reinsertion.
         var a = make('A');
         result.phaseA.status = 'running';
-        for (var ai = a.nodes.length - 1; ai >= 0; ai--) { ctx.detach(a.nodes[ai], 'A'); }
-        for (var ar = 0; ar < a.nodes.length; ar++) { ctx.attach(a.parents[ar], a.nodes[ar], a.nexts[ar], 'A'); }
+        ctx.detach(a.nodes[0], 'A');
+        ctx.attach(a.parents[0], a.nodes[0], a.nexts[0], 'A');
         result.phaseA.snapshot = { connected: a.nodes.filter(function (n) { return n.isConnected; }).length };
         result.phaseA.status = 'done';
-        result.phaseA.note = 'browser baseline; deepest-to-root detach, root-to-deepest reinsert';
+        result.phaseA.note = 'browser baseline; root detach, root reinsert (descendants come with it)';
         built['N04:A'] = a.nodes[0];
 
         var b = make('B');
         result.phaseB.status = 'running';
-        for (var bi = b.nodes.length - 1; bi >= 0; bi--) { ctx.detach(b.nodes[bi], 'B'); }
+        ctx.detach(b.nodes[0], 'B');
         var timing = await ctx.window(3000);
         result.phaseB.status = 'done';
-        var ext = 0;
-        var inserted = 0;
+        var rootExt = ctx.insertionRecords(b.nodes[0]).length;
+        var chainLength = 0;
+        var ordered = true;
         for (var c = 0; c < b.nodes.length; c++) {
-          var n = ctx.insertionRecords(b.nodes[c]).length;
-          ext += n;
-          if (n > 0) { inserted++; }
+          if (b.nodes[0].contains(b.nodes[c])) { chainLength++; }
+          if (c > 0 && b.nodes[c].parentNode !== b.nodes[c - 1]) { ordered = false; }
         }
         result.phaseB.snapshot = {
-          inserted: inserted,
-          external: ext,
-          order: atOf(ctx, b.nodes[0]) !== null && atOf(ctx, b.nodes[b.nodes.length - 1]) !== null &&
-            atOf(ctx, b.nodes[0]) <= atOf(ctx, b.nodes[b.nodes.length - 1]),
+          rootExt: rootExt,
+          chainLength: chainLength,
+          ordered: ordered,
+          rootConnected: !!b.nodes[0].isConnected,
           errors: ctx.errorsSince(result.timings.startedAt).length
         };
         result.phaseB.elapsedMs = timing.elapsedMs;
         result.phaseB.windowMs = 3000;
-        result.phaseB.external = ext;
-        result.phaseB.insertions = ext;
+        result.phaseB.external = rootExt;
+        result.phaseB.insertions = rootExt;
         result.phaseB.controlExternal = 0;
-        ctx.log('SNAPSHOT', 'N04 inserted=' + inserted + '/30 external=' + ext);
+        ctx.currentNode = b.nodes[0];
+        ctx.log('SNAPSHOT', 'N04 rootExt=' + rootExt + ' chain=' + chainLength + '/30 order=' + ordered);
       },
       verdict: function (fx, ctx) {
         var s = fx.phaseB.snapshot || {};
-        var evidence = 'N04 ext=' + (s.external || 0) + '/30 inserted=' + (s.inserted || 0) +
-          ' order=' + s.order + ' errors=' + (s.errors || 0);
+        var rootExt = s.rootExt || 0;
+        var chain = s.chainLength || 0;
+        var evidence = 'N04 rootExt=' + rootExt + ' chain=' + chain + '/30 order=' + s.ordered +
+          ' errors=' + (s.errors || 0);
         if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
         if (!rulePresent(ctx, built['N04:A'])) {
           return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-deep, reload, and run again.' };
         }
-        if (s.errors) { return { verdict: 'FAIL', evidence, note: 'A window error occurred during the chain run.' }; }
-        if (s.inserted !== 30) { return { verdict: 'FAIL', evidence, note: 'Fewer than 30 chain nodes were reinserted.' }; }
-        if (!s.order) { return { verdict: 'FAIL', evidence, note: 'The chain was not reinserted ancestor-first.' }; }
-        return { verdict: 'PASS', evidence, note: '30 nodes reinserted ancestor-first with no error.' };
+        if (s.errors) {
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'A window error occurred during the chain run.',
+            failure: ctx.fail('N04/ERROR', 'no uncaught window error', 'errors=' + s.errors,
+              { selector: '.csshc-deep', detail: 'rootExt=' + rootExt + '; chain=' + chain + '/30' })
+          };
+        }
+        if (rootExt < 1) {
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'The removed chain root was not reinserted.',
+            failure: ctx.fail('N04/REINSERT', 'the removed root is reinserted (root ext >= 1)', 'rootExt=0',
+              { selector: '.csshc-deep', detail: 'chain=' + chain + '/30; rootConnected=' + !!s.rootConnected })
+          };
+        }
+        if (chain !== 30) {
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'The chain was not intact after the window.',
+            failure: ctx.fail('N04/CHAIN', 'the chain is intact with 30 nodes after the window', 'chain=' + chain + '/30',
+              { selector: '.csshc-deep', detail: 'rootExt=' + rootExt + '; rootConnected=' + !!s.rootConnected })
+          };
+        }
+        if (!s.ordered) {
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'The chain was not intact in ancestor-first order.',
+            failure: ctx.fail('N04/ORDER', 'chain is intact in ancestor-first order', 'order=false',
+              { selector: '.csshc-deep', detail: 'rootExt=' + rootExt + '; chain=' + chain + '/30' })
+          };
+        }
+        return { verdict: 'PASS', evidence, note: 'The removed root was reinserted with the 30-node chain intact and ancestor-first; root insertions are reported, not asserted.' };
       }
     },
 
@@ -956,6 +1097,7 @@
         result.phaseB.external = ctx.insertionRecords(b.div).length;
         result.phaseB.insertions = result.phaseB.external;
         result.phaseB.controlExternal = 0;
+        ctx.currentNode = b.div;
         ctx.log('SNAPSHOT', 'N05 runs=' + result.phaseB.snapshot.runs + ' external=' + result.phaseB.external);
       },
       verdict: function (fx, ctx) {
@@ -967,7 +1109,14 @@
         if (!rulePresent(ctx, built['N05:A'])) {
           return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-scriptdiv, reload, and run again.' };
         }
-        if (final.runs > 1) { return { verdict: 'FAIL', evidence, note: 'The script executed again after reinsertion.' }; }
+        if (final.runs > 1) {
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'The script executed again after reinsertion.',
+            failure: ctx.fail('N05/SCRIPT_RERUN', 'script executes exactly once', 'runs=' + final.runs,
+              { selector: '.csshc-scriptdiv', detail: 'ext=' + ext })
+          };
+        }
         return { verdict: 'PASS', evidence, note: 'Subtree reinserted; the script did not execute again.' };
       }
     }

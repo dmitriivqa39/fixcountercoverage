@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CssHitsCounter lab — frames and per-frame counting</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/lab.css?v=2">
+<link rel="stylesheet" href="assets/lab.css?v=6">
 </head>
 <body data-lab-page="frames">
 
@@ -55,16 +55,43 @@
     <p class="sub mono" id="canary-via">no external reinsertion observed</p>
   </section>
 
-  <section class="card" aria-labelledby="prereq-title">
+  <section class="card setup-card" id="setup" aria-labelledby="prereq-title">
     <h2 id="prereq-title">Before you run</h2>
-    <p>
-      Enable <strong>“Help develop AdGuard filters”</strong> (Options → General →
-      Miscellaneous; older builds: “Collect hits statistics”) or keep the Filtering Log open.
-      Add this page's user rules, then <strong>reload</strong>. One passive run per page load.
-    </p>
-    <p class="sub">
-      Full prerequisites: <a href="index.html#prereq-title">hub → Prerequisites</a>.
-    </p>
+    <ol class="setup-list">
+      <li>
+        <strong>Serve over http(s).</strong> A <code>file://</code> page gets no content
+        script; serve this folder with <code>python -m http.server 8000</code>.
+        <a href="index.html#prereq-title">Hub prerequisites</a>.
+      </li>
+      <li>
+        <strong>Enable hit statistics.</strong> Turn on “Send statistics for ad filters
+        usage” / “Help develop AdGuard filters” (Options → General → Miscellaneous), or keep
+        the Filtering Log window open. Reload after changing the setting or rules.
+      </li>
+      <li>
+        <strong>Rules this page needs (<span id="setup-rule-count">0</span>).</strong>
+        <div class="setup-rules">
+          <div class="setup-rules-head">
+            <button type="button" id="copy-all-rules">Copy all rules</button>
+            <span class="sub">
+              Host <code id="setup-rule-host">localhost</code> — no port; use
+              <code>localhost</code> locally or <code>dmitriivqa39.github.io</code> on Pages.
+            </span>
+          </div>
+          <div id="setup-rules"></div>
+          <p class="sub">
+            Add to <strong>AdGuard → Filters → User rules</strong>, one per line, save, reload.
+            Full all-page reference: <a href="index.html#rules-title">hub rules</a>.
+          </p>
+
+          <span class="sub" id="copy-status">Copy a rule or the page report with the buttons above.</span>
+          <textarea id="copy-fallback" class="raw" rows="4" readonly hidden></textarea>
+        </div>
+      </li>
+      <li>
+        <strong>Reload and run once.</strong> One passive run per page load; reload between runs.
+      </li>
+    </ol>
   </section>
 
   <section class="card" aria-labelledby="suite-title">
@@ -93,20 +120,8 @@
     </details>
   </section>
 
-  <section class="card" aria-labelledby="rules-title">
-    <h2 id="rules-title">Rules for this page</h2>
-    <p>
-      Add to <strong>AdGuard → Filters → User rules</strong>, one per line, save, reload.
-      <code>HOST</code> is this page's hostname: <code id="rule-host">localhost</code>.
-      Copy buttons emit the real hostname.
-    </p>
-    <div id="rules-groups"></div>
-  </section>
-
   <section class="card" aria-labelledby="report-title">
     <h2 id="report-title">Page report JSON</h2>
-    <p class="sub" id="copy-status">Copy the report with the button above.</p>
-    <pre id="copy-fallback" hidden></pre>
     <details>
       <summary>Current page payload</summary>
       <pre id="page-json-pre">{}</pre>
@@ -124,7 +139,7 @@
 
 </div>
 
-<script src="assets/lab.js?v=2"></script>
+<script src="assets/lab.js?v=6"></script>
 <script>
 (function () {
   'use strict';
@@ -211,7 +226,7 @@
   }
 
   function inlineFrameHtml() {
-    var cssHref = new URL('assets/lab.css?v=2', location.href).href;
+    var cssHref = new URL('assets/lab.css?v=6', location.href).href;
     return '<!doctype html><html><head><meta charset="utf-8">' +
       '<link rel="stylesheet" href="' + cssHref + '"></head><body>' +
       '<div class="csshc-canary-raw" aria-hidden="true"></div>' +
@@ -356,6 +371,7 @@
             detected: !!(ready.payload && ready.payload.detected),
             canaryInsertions: ready.payload ? ready.payload.canaryInsertions : 0
           };
+          ctx.currentNode = entry.iframe;
         } catch (err) {
           result.phaseB.status = 'error';
           result.phaseB.snapshot = { error: String(err && err.message || err) };
@@ -385,7 +401,17 @@
           return { verdict: 'PASS', evidence, note: 'Child detected and reinserted; selected C survived the child probe window.' };
         }
         if (pre.index === 2 && final.index === 0) {
-          return { verdict: 'FAIL', evidence, note: 'The child placeholder insert+remove wiped C to A (idx 0) inside the frame.' };
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'The child placeholder insert+remove wiped C to A (idx 0) inside the frame.',
+            failure: ctx.fail('F01/SELECTION_RESET', 'child selectedIndex stays 2 ("c") after the child probe',
+              'child selectedIndex 2→0 (A), ext=' + (b.ext || 0),
+              {
+                selector: '.csshc-opt', phase: 'B',
+                baseline: 'child A ' + (a.pre ? a.pre.index + '→' + a.during.index + '→' + a.after.index : 'n/a'),
+                detail: 'childCanary=' + (child.detected ? 1 : 0)
+              })
+          };
         }
         return { verdict: 'VERIFY', evidence, note: 'The child reported an unexpected selection sequence.' };
       }

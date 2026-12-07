@@ -103,6 +103,10 @@ Add one block to **AdGuard → Filters → User rules**, save, then reload the p
 `localhost` rules use the bare hostname, without the port. `HOST` below stands for
 `dmitriivqa39.github.io` on Pages and `localhost` locally.
 
+Each group page shows **the rules it needs in the “Before you run” setup card at the top
+of the page**, with a count, a `Copy all rules` button and per-rule copy buttons. The full
+all-page list stays in the hub’s filter-rules reference and in this README.
+
 ### Published site (`dmitriivqa39.github.io`)
 
 ```text
@@ -244,8 +248,8 @@ localhost##.csshc-ro
   measurements elsewhere.
 - The canary itself works without any rule. Rules only add the positive-marker,
   selector-semantics, ExtendedCss, and scenario-specific coverage.
-- The hub's rule cards have Copy buttons that emit the real hostname. Use them, or
-  edit the two blocks above.
+- The hub's rule cards have Copy buttons that emit the real hostname; each group page's
+  “Before you run” card also has `Copy all rules`. Use them, or edit the two blocks above.
 
 ## Page map
 
@@ -269,8 +273,11 @@ the JSON below it is for export.
 - **PASS** — every applicable gate passed: page canary detected, expected external
   reinsertion observed (or the guard's control observed and the guard itself not
   reinserted), required rule present, no damage signature.
-- **FAIL** — the counter was detected and a damage or anomaly signature from the
-  spec table was observed. FAIL is never reported without detection.
+- **FAIL** - the counter was detected and a damage or anomaly signature from the
+  spec table was observed. FAIL is never reported without detection. Every FAIL card opens
+  a **What failed** block with `check`, `expected`, `actual`, `selector`, `element`,
+  `rule`, `phase`, `atMs`, and the optional Phase A `baseline`/`detail`; the page report
+  JSON and **Copy page report** carry the same structured `failure` object.
 - **NOT DETECTED** — the page canary was not detected, or an expected external
   reinsertion did not happen. This is the correct result with the extension off.
 - **SKIP** — the scenario cannot run in this context (for example `file://`).
@@ -339,12 +346,39 @@ PARTIAL if a page is missing or not PASS, and PASS only when all seven pages PAS
 - MV2/MV3 allowlists, shipped-build differences, and open Filtering Log state can
   change whether the counter exists; always read the page canary first.
 
+### Findings from the AdGuard v5.6.2 MV3 run
+
+- **E11/E12 (`$#` user rules).** The tested build stored the `.csshc-ext` and
+  `.csshc-content` rules, but the Filtering Log had no `$#` rows and neither style was
+  applied (`bg=rgb(9, 9, 9)`, `content="orig"`). Both cards stay NEEDS-RULE because the
+  page cannot distinguish a missing rule from a stored-but-unapplied one; check whether
+  the build needs user scripts / ExtendedCss enabled. This is documented, not a PASS.
+  The result is not evidence that the rule was missing. A stored-but-unapplied `$#`
+  rule is NEEDS-RULE; an applied `#$#` (uBO-style) rule takes the native
+  `--adguard-hit` marker path and is VERIFY, never PASS.
+- **N04 (30-deep chain).** The contract is one removed root: the collector collects the
+  root and the counter reinserts it; the descendants come with it. The card now reports
+  `rootExt` and `chain=30/30` instead of `inserted/30`. Per-node insertion counts are not
+  the contract, so `ext=3/30` from the old run was a lab counting artifact.
+- **M01 (retry stop).** The real build inserted the round-1 probe 6 times: the counter's
+  own observer reinserts a removed probe once, then the pending-probes collector retries
+  up to `PENDING_PROBES_MAX_ATTEMPTS=5` more. The ledger records each insertion once, so
+  this is a real count, not a lab double count. The card keeps the FAIL and names
+  `6 insertions observed, expected 2–5 per PENDING_PROBES_MAX_ATTEMPTS`.
+- **Marker normalisation.** `@property --adguard-hit { initial-value: '' }` makes an
+  unmarked element return the literal `''`; the harness now strips surrounding quotes
+  and whitespace so `''`, `""` and blanks are empty. E08 (child not inherited) and E07
+  (pseudo marker) stop producing false positives; the pseudo marker is still reported
+  separately.
+- **S03 (optgroup).** The final index differs from the A baseline because the page itself
+  removes the optgroup holding the selected option; the probe adds no damage.
+
 ## Troubleshooting
 
 | Symptom | Check |
 |---|---|
 | Badge says *not detected* | Statistics setting on? Filtering Log open? Page reloaded after the change? Correct host? Within 30 s of load? Site allowlisted (MV3)? |
-| All scenarios NEEDS-RULE | Rules not added, wrong host, or not saved/reloaded. Use the hub Copy buttons. |
+| All scenarios NEEDS-RULE | Rules not added, wrong host, or not saved/reloaded. Use `Copy all rules` in the page’s “Before you run” card or the hub Copy buttons. |
 | Rules added but no marker | Filtering Log shows the rule hitting? ExtendedCss rules use `content`, not `--adguard-hit`. Static filters may need a reload. |
 | Frame scenarios have no child canary | The frame URL is blocked or the child page is missing; serve the whole folder. |
 | "localStorage unavailable" | Private mode, blocked storage, or a `file://` origin without storage permission. Results still render for the current load. |
@@ -368,7 +402,7 @@ PARTIAL if a page is missing or not PASS, and PASS only when all seven pages PAS
 | `README.md` | This document |
 | `.nojekyll` | Disables Jekyll processing on GitHub Pages |
 
-Every lab page loads `assets/lab.css?v=2` and `assets/lab.js?v=2`, then one inline
+Every lab page loads `assets/lab.css?v=6` and `assets/lab.js?v=6`, then one inline
 script. The only global is `window.__csshc`; it exposes `define`, `run`, `runAll`,
 `stop`, `report`, `summary`, `publish`, `clear`, `readPage`, `readAll`, and
 `state()`, plus `noteDetected(via)` for a child-frame canary. The frame child page loads
@@ -378,9 +412,9 @@ only the CSS plus its own inline script and exposes no globals.
 
 All seven pages are implemented: the hub and E01–E13, forms, CSS, DOM, mechanics, frames,
 and modern, plus the frame child. Each page has its own raw canary, one passive run per
-load, page-level rules card, fixed-pool event log, and page-report JSON. The frame child
-owns its own canary/ledger/protocol and exposes no globals. Nothing outside this repository
-is modified.
+load, a page-level rules block in its top setup card, fixed-pool event log, and page-report
+JSON. The frame child owns its own canary/ledger/protocol and exposes no globals. Nothing
+outside this repository is modified.
 
 When the counter is off, every result is NOT DETECTED, NEEDS-RULE, SKIP, or INFO; the
 measured runtime includes the 3 s canary wait, so it can exceed the nominal table time.

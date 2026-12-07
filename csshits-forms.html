@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CssHitsCounter lab — forms, selection, focus</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/lab.css?v=2">
+<link rel="stylesheet" href="assets/lab.css?v=6">
 </head>
 <body data-lab-page="forms">
 
@@ -55,16 +55,43 @@
     <p class="sub mono" id="canary-via">no external reinsertion observed</p>
   </section>
 
-  <section class="card" aria-labelledby="prereq-title">
+  <section class="card setup-card" id="setup" aria-labelledby="prereq-title">
     <h2 id="prereq-title">Before you run</h2>
-    <p>
-      Enable <strong>“Help develop AdGuard filters”</strong> (Options → General →
-      Miscellaneous; older builds: “Collect hits statistics”) or keep the Filtering Log open.
-      Add this page's user rules, then <strong>reload</strong>. One passive run per page load.
-    </p>
-    <p class="sub">
-      Full prerequisites: <a href="index.html#prereq-title">hub → Prerequisites</a>.
-    </p>
+    <ol class="setup-list">
+      <li>
+        <strong>Serve over http(s).</strong> A <code>file://</code> page gets no content
+        script; serve this folder with <code>python -m http.server 8000</code>.
+        <a href="index.html#prereq-title">Hub prerequisites</a>.
+      </li>
+      <li>
+        <strong>Enable hit statistics.</strong> Turn on “Send statistics for ad filters
+        usage” / “Help develop AdGuard filters” (Options → General → Miscellaneous), or keep
+        the Filtering Log window open. Reload after changing the setting or rules.
+      </li>
+      <li>
+        <strong>Rules this page needs (<span id="setup-rule-count">0</span>).</strong>
+        <div class="setup-rules">
+          <div class="setup-rules-head">
+            <button type="button" id="copy-all-rules">Copy all rules</button>
+            <span class="sub">
+              Host <code id="setup-rule-host">localhost</code> — no port; use
+              <code>localhost</code> locally or <code>dmitriivqa39.github.io</code> on Pages.
+            </span>
+          </div>
+          <div id="setup-rules"></div>
+          <p class="sub">
+            Add to <strong>AdGuard → Filters → User rules</strong>, one per line, save, reload.
+            Full all-page reference: <a href="index.html#rules-title">hub rules</a>.
+          </p>
+
+          <span class="sub" id="copy-status">Copy a rule or the page report with the buttons above.</span>
+          <textarea id="copy-fallback" class="raw" rows="4" readonly hidden></textarea>
+        </div>
+      </li>
+      <li>
+        <strong>Reload and run once.</strong> One passive run per page load; reload between runs.
+      </li>
+    </ol>
   </section>
 
   <section class="card" aria-labelledby="suite-title">
@@ -92,20 +119,8 @@
     </details>
   </section>
 
-  <section class="card" aria-labelledby="rules-title">
-    <h2 id="rules-title">Rules for this page</h2>
-    <p>
-      Add to <strong>AdGuard → Filters → User rules</strong>, one per line, save, reload.
-      <code>HOST</code> is this page's hostname: <code id="rule-host">localhost</code>.
-      Copy buttons emit the real hostname.
-    </p>
-    <div id="rules-groups"></div>
-  </section>
-
   <section class="card" aria-labelledby="report-title">
     <h2 id="report-title">Page report JSON</h2>
-    <p class="sub" id="copy-status">Copy the report with the button above.</p>
-    <pre id="copy-fallback" hidden></pre>
     <details>
       <summary>Current page payload</summary>
       <pre id="page-json-pre">{}</pre>
@@ -122,7 +137,7 @@
 
 </div>
 
-<script src="assets/lab.js?v=2"></script>
+<script src="assets/lab.js?v=6"></script>
 <script>
 (function () {
   'use strict';
@@ -306,6 +321,14 @@
         if (pre.index === 2 && final.index === 0 && (final.change || 0) === 0) {
           return {
             verdict: 'FAIL', evidence,
+            failure: ctx.fail('S01/RESET', 'selectedIndex stays 2 ("c") after the probe',
+              'selectedIndex ' + final.index + ' ("' + final.value + '"), change=' + (final.change || 0),
+              {
+                selector: '.csshc-opt', element: built['S01:B'], phase: 'B',
+                baseline: 'A: ' + (a.pre ? a.pre.index : '?') + '→' + (a.during ? a.during.index : '?') +
+                  '→' + (a.after ? a.after.index : '?') + ' (placeholder during)',
+                detail: 'pre idx ' + pre.index + ' ("' + pre.value + '"); ext=' + ext
+              }),
             note: 'The counter reinserted “Loading…” and removed it again; the page’s selected C (idx 2) ended at A (idx 0), with no change event.'
           };
         }
@@ -352,7 +375,13 @@
           return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-multi-opt, reload, and run again.' };
         }
         if ((afterDetach.selected || []).join(',') !== (final.selected || []).join(',')) {
-          return { verdict: 'FAIL', evidence, note: 'A or C lost selectedness after the counter’s reinsertion.' };
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'A or C lost selectedness after the counter’s reinsertion.',
+            failure: ctx.fail('S02/SELECTION_LOST', 'A and C remain selected',
+              'selected=[' + (final.selected || []).join(',') + ']',
+              { selector: '.csshc-multi-opt', detail: 'after page removal=[' + (afterDetach.selected || []).join(',') + ']; change=' + (final.change || 0) })
+          };
         }
         return { verdict: 'PASS', evidence, note: 'Selections A,C survived the page’s removal and the probe.' };
       }
@@ -362,6 +391,7 @@
       id: 'S03', kind: 'filtered', title: 'Optgroup containing the selected option',
       expect: 'Removing an optgroup root with a selected option does not lose the page’s state unexpectedly.',
       needsRule: ['.csshc-optgroup'], windowMs: 1200, phaseA: 'sync',
+      note: 'The final index differs from the A baseline because the page itself removes the optgroup that holds the selected option; the external reinsertion adds no further damage.',
       build: function (ctx, role) {
         var select = document.createElement('select');
         select.className = 'csshc-select';
@@ -402,7 +432,18 @@
           return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-optgroup, reload, and run again.' };
         }
         if (after.index !== final.index || after.value !== final.value) {
-          return { verdict: 'FAIL', evidence, note: 'The select changed after the counter’s reinsertion of the optgroup.' };
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'The select changed after the counter’s reinsertion of the optgroup.',
+            failure: ctx.fail('S03/SELECTION_RESET', 'selectedIndex/value stay at the page-removal state',
+              'idx ' + after.index + '→' + final.index + ' value "' + after.value + '"→"' + final.value + '"',
+              {
+                selector: '.csshc-optgroup',
+                baseline: 'A: ' + (a.baseline ? a.baseline.index : '?') + '→' + (a.afterDetach ? a.afterDetach.index : '?') +
+                  '→' + (a.snapshot ? a.snapshot.index : '?'),
+                detail: 'change=' + (final.change || 0)
+              })
+          };
         }
         return { verdict: 'PASS', evidence, note: 'The page’s own removal is the only change; Phase A records the browser behaviour.' };
       }
@@ -452,7 +493,12 @@
           return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-radio, reload, and run again.' };
         }
         if (after.checked && final.checked && after.checked[1] !== final.checked[1]) {
-          return { verdict: 'FAIL', evidence, note: 'r2 lost checkedness after the counter reinserted r1 with its checked attribute.' };
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'r2 lost checkedness after the counter reinserted r1 with its checked attribute.',
+            failure: ctx.fail('S04/RADIO_UNCHECKED', 'r2 remains checked', 'checked=[' + (final.checked || []).join(',') + ']',
+              { selector: '.csshc-radio', detail: 'after removal=[' + (after.checked || []).join(',') + ']; change=0' })
+          };
         }
         return {
           verdict: 'VERIFY', evidence,
@@ -490,7 +536,13 @@
           return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-check, reload, and run again.' };
         }
         if (after.checked !== final.checked || after.indeterminate !== final.indeterminate) {
-          return { verdict: 'FAIL', evidence, note: 'Checkbox state changed after the probe.' };
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'Checkbox state changed after the probe.',
+            failure: ctx.fail('S05/CHECKBOX_CHANGED', 'checked=true and indeterminate unchanged',
+              'checked ' + final.checked + ', indeterminate ' + final.indeterminate,
+              { selector: '.csshc-check', detail: 'before checked=' + before.checked + ' indeterminate=' + before.indeterminate })
+          };
         }
         return { verdict: 'PASS', evidence, note: 'Checkedness and indeterminate state survived.' };
       }
@@ -541,7 +593,12 @@
           return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-autofocus, reload, and run again.' };
         }
         if (final.baitFocused) {
-          return { verdict: 'FAIL', evidence, note: 'The filtered bait stole focus from the field.' };
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'The filtered bait stole focus from the field.',
+            failure: ctx.fail('S06/FOCUS_STOLEN', 'the visible field keeps focus', 'active=' + (final.baitFocused ? 'bait' : 'other'),
+              { selector: '.csshc-autofocus', detail: 'fieldFocused=' + final.fieldFocused + '; A=' + (a.snapshot ? (a.snapshot.fieldFocused ? 'field' : 'other') : 'n/a') })
+          };
         }
         if (final.fieldFocused) {
           return { verdict: 'PASS', evidence, note: 'The visible field kept focus.' };
@@ -590,7 +647,17 @@
         }
         if (after.value !== final.value || after.selectionStart !== final.selectionStart ||
           after.selectionEnd !== final.selectionEnd) {
-          return { verdict: 'FAIL', evidence, note: 'Value or selection changed after the probe.' };
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'Value or selection changed after the probe.',
+            failure: ctx.fail('S07/VALUE_OR_SELECTION', 'value and selection match the page-removal state',
+              'value "' + final.value + '", selection ' + final.selectionStart + '-' + final.selectionEnd,
+              {
+                selector: '.csshc-input',
+                baseline: 'A selection ' + (a.snapshot ? a.snapshot.selectionStart + '-' + a.snapshot.selectionEnd : 'n/a'),
+                detail: 'after removal value "' + after.value + '", selection ' + after.selectionStart + '-' + after.selectionEnd
+              })
+          };
         }
         return { verdict: 'PASS', evidence, note: 'Value and selection match the page’s own removal state; focus loss is not attributed.' };
       }
@@ -638,7 +705,17 @@
         }
         if (after.valueLength !== final.valueLength || after.selectionStart !== final.selectionStart ||
           after.selectionEnd !== final.selectionEnd) {
-          return { verdict: 'FAIL', evidence, note: 'Textarea value or selection changed after the probe.' };
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'Textarea value or selection changed after the probe.',
+            failure: ctx.fail('S08/VALUE_OR_SELECTION', 'textarea value and selection match the page-removal state',
+              'len=' + final.valueLength + ', selection ' + final.selectionStart + '-' + final.selectionEnd,
+              {
+                selector: '.csshc-textarea',
+                baseline: 'A selection ' + (a.snapshot ? a.snapshot.selectionStart + '-' + a.snapshot.selectionEnd : 'n/a'),
+                detail: 'after removal len=' + after.valueLength + ', selection ' + after.selectionStart + '-' + after.selectionEnd
+              })
+          };
         }
         return { verdict: 'PASS', evidence, note: 'Value and selection match the page’s own removal state; scroll on a detached control is not attributed.' };
       }
@@ -750,7 +827,18 @@
         var idlLost = lost('idl');
         var plainLost = lost('plain');
         if (attrLost) {
-          return { verdict: 'FAIL', evidence, note: 'The attribute-selected form was wiped by the placeholder reinsertion/removal.' };
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'The attribute-selected form was wiped by the placeholder reinsertion/removal.',
+            failure: ctx.fail('S27/ATTR_RESET', 'attribute-selected C stays at idx 2',
+              'idx ' + (pre.attr ? pre.attr.index : '?') + '→' + (final.attr ? final.attr.index : '?'),
+              {
+                selector: '.csshc-opt-attr', element: built['S27B:attr'],
+                baseline: 'A attr ' + (matrix.attr ? matrix.attr.pre.index : '?') + '→' +
+                  (matrix.attr ? matrix.attr.during.index : '?') + '→' + (matrix.attr ? matrix.attr.after.index : '?'),
+                detail: 'change=' + ((final.attr && final.attr.change) || 0)
+              })
+          };
         }
         if (idlLost || plainLost) {
           return { verdict: 'VERIFY', evidence, note: 'The placeholder changed a non-attribute selectedness form; the matrix is unsettled.' };
@@ -810,7 +898,13 @@
         if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
         if (ext < 1) { return { verdict: 'NOT DETECTED', evidence, note: 'No external reinsertion of the visible bait.' }; }
         if (final.baitFocused || (final.baitFocusEvents || 0) > 0) {
-          return { verdict: 'FAIL', evidence, note: 'The unfiltered autofocus bait received focus, even transiently, during the probe window.' };
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'The unfiltered autofocus bait received focus, even transiently, during the probe window.',
+            failure: ctx.fail('S28/FOCUS_TRANSIENT', 'the bait never receives focus',
+              'baitFocusEvents=' + (final.baitFocusEvents || 0) + ' active=' + (final.baitFocused ? 'bait' : 'other'),
+              { selector: '.csshc-unfiltered-autofocus', detail: 'fieldFocused=' + final.fieldFocused + '; A=' + (a.snapshot ? (a.snapshot.fieldFocused ? 'field' : 'other') : 'n/a') })
+          };
         }
         return {
           verdict: 'VERIFY', evidence,

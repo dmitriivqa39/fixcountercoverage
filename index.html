@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CssHitsCounter lab — hub and detection suite</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/lab.css?v=2">
+<link rel="stylesheet" href="assets/lab.css?v=6">
 </head>
 <body data-lab-page="index">
 
@@ -68,7 +68,7 @@
     </p>
   </section>
 
-  <section class="card" aria-labelledby="prereq-title">
+  <section class="card" id="setup" aria-labelledby="prereq-title">
     <h2 id="prereq-title">Prerequisites</h2>
     <ul>
       <li>
@@ -103,6 +103,23 @@
         between runs.
       </li>
     </ul>
+
+    <div class="setup-rules" id="setup-e-rules">
+      <h3>Rules for the E suite (<span id="setup-rule-count">0</span>)</h3>
+      <div class="setup-rules-head">
+        <button type="button" id="copy-all-rules">Copy all rules</button>
+        <span class="sub">
+          Host <code id="setup-rule-host">localhost</code> — no port; use
+          <code>localhost</code> locally or <code>dmitriivqa39.github.io</code> on Pages.
+        </span>
+      </div>
+      <div id="setup-rules"></div>
+      <p class="sub">
+        Add to <strong>AdGuard → Filters → User rules</strong>, one per line, save, reload.
+        Full all-page reference: <a href="#rules-title">below</a>. Never add
+        <code>HOST##body</code>.
+      </p>
+    </div>
   </section>
 
   <section class="card" aria-labelledby="status-title">
@@ -200,7 +217,7 @@
       <button class="ghost" type="button" id="clear-all">Clear all results</button>
     </div>
     <p class="sub" id="copy-status">Copy results with the buttons above.</p>
-    <pre id="copy-fallback" hidden></pre>
+    <textarea id="copy-fallback" class="raw" rows="4" readonly hidden></textarea>
     <details>
       <summary>Combined export</summary>
       <pre id="hub-json-pre">{}</pre>
@@ -291,7 +308,7 @@
 
 </div>
 
-<script src="assets/lab.js?v=2"></script>
+<script src="assets/lab.js?v=6"></script>
 <script>
   // The hub page's single inline registration script: wire hub-only UI. The E
   // suite definitions live in the shared harness, which registers them only

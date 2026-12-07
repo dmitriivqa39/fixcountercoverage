@@ -331,6 +331,7 @@ details .details-body { padding-bottom: 8px; }
 }
 .scenario-title .name { font-weight: 600; font-size: .94rem; }
 .scenario .expect { color: var(--muted); font-size: .84rem; margin: 4px 0 0; }
+.scenario .scenario-note { color: var(--muted); font-size: .8rem; font-style: italic; margin: 3px 0 0; }
 .scenario details { background: var(--card); margin: 8px 0 0; }
 
 /* fixtures (page-owned bait mounts) ----------------------------------- */
@@ -1076,6 +1077,124 @@ x-csshc-child {
   width: 18px;
   height: 18px;
   margin: 0;
+}
+
+/* Setup / rules at the top of every page ----------------------------- */
+
+.setup-list {
+  margin: 0;
+  padding-left: 1.25em;
+}
+.setup-list > li { margin: 0 0 .8em; }
+.setup-list > li:last-child { margin-bottom: 0; }
+
+.setup-rules {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+.setup-rules h3 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+.setup-rules-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.setup-rules-head .sub { margin: 0; overflow-wrap: anywhere; }
+
+.setup-rulelist {
+  margin: 8px 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fbfcfe;
+  padding: 0 10px;
+  min-width: 0;
+}
+.setup-rulelist ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.setup-rulelist li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 0;
+  border-bottom: 1px dotted var(--border);
+  flex-wrap: wrap;
+}
+.setup-rulelist li:last-child { border-bottom: 0; }
+.setup-rulelist li code {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-size: .78rem;
+  overflow-wrap: anywhere;
+}
+
+.needs-rule-hint {
+  margin-top: 8px;
+  padding: 7px 9px;
+  background: var(--warn-bg);
+  border: 1px solid #f0dcb8;
+  border-radius: 7px;
+  color: var(--warn-fg);
+  font-size: .82rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.needs-rule-hint code {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font-weight: 600;
+}
+.needs-rule-hint a {
+  color: var(--warn-fg);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.scenario.failed {
+  border-color: #f5c9c4;
+}
+
+.failure-details {
+  border-color: #f5c9c4;
+  background: var(--err-bg);
+  margin-top: 8px;
+}
+.failure-details > summary {
+  color: var(--err-fg);
+  font-weight: 700;
+}
+.failure-fields {
+  background: #fff;
+  color: var(--text);
+  border: 1px solid #f5c9c4;
+  margin: 0 0 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: .76rem;
+  line-height: 1.5;
+}
+.failure-details > button {
+  margin-bottom: 8px;
+}
+
+textarea.raw {
+  width: 100%;
+  min-height: 72px;
+  resize: vertical;
 }
 
 /* mobile -------------------------------------------------------------- */

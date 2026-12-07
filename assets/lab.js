@@ -227,9 +227,22 @@
     return String(cs.display || '');
   }
 
+  // The extension registers `@property --adguard-hit { initial-value: '' }`, so
+  // an unmarked element serialises the empty initial value as a literal `''`.
+  // Normalise quotes away so an empty string is empty, not a truthy value.
+  function normalizeMarker(value) {
+    var text = String(value == null ? '' : value).trim();
+    if (!text) { return ''; }
+    var first = text.charAt(0);
+    if (text.length >= 2 && first === text.charAt(text.length - 1) && (first === '"' || first === "'")) {
+      text = text.slice(1, -1).trim();
+    }
+    return text;
+  }
+
   function markerOf(node, pseudo) {
     if (!node) { return ''; }
-    return styleValue(node, MARKER_PROP, pseudo);
+    return normalizeMarker(styleValue(node, MARKER_PROP, pseudo));
   }
 
   function firstIn(scope, selector) {
@@ -778,6 +791,55 @@
     return base;
   }
 
+  function failureSelector(def) {
+    var rules = def.needsRule || [];
+    if (rules.length) {
+      var selector = String(rules[0])
+        .replace(/^##/, '')
+        .replace(/^\$#/, '')
+        .replace(/^#\?#/, '');
+      selector = selector.replace(/\s*\{[\s\S]*$/, '').trim();
+      return selector;
+    }
+    return def.failureSelector || '';
+  }
+
+  function failureRule(def) {
+    var rules = def.needsRule || [];
+    if (!rules.length) { return 'none'; }
+    var hostname = location.hostname || 'HOST';
+    return rules.map(function (rule) { return ruleDisplay(hostname, rule); }).join(' · ');
+  }
+
+  function failureElement(value) {
+    if (!value) { return ''; }
+    if (Array.isArray(value)) { value = value[0]; }
+    if (!value) { return ''; }
+    if (typeof value === 'string') { return value.replace(/\s+/g, ' ').slice(0, 180); }
+    try {
+      return String(value.outerHTML || '').replace(/\s+/g, ' ').slice(0, 180);
+    } catch (err) {
+      return '';
+    }
+  }
+
+  function failureText(failure) {
+    if (!failure) { return ''; }
+    var lines = [
+      'check: ' + failure.check,
+      'expected: ' + failure.expected,
+      'actual: ' + failure.actual,
+      'selector: ' + (failure.selector || '—'),
+      'element: ' + (failure.element || '—'),
+      'rule: ' + (failure.rule || 'none'),
+      'phase: ' + failure.phase,
+      'atMs: ' + failure.atMs
+    ];
+    if (failure.baseline) { lines.push('baseline: ' + failure.baseline); }
+    if (failure.detail) { lines.push('detail: ' + failure.detail); }
+    return lines.join('\n');
+  }
+
   function createContext(def, mount) {
     var ctx = {
       def: def,
@@ -785,6 +847,7 @@
       config: CONFIG,
       mount: mount || null,
       result: null,
+      currentNode: null,
       abortSignal: state.runSignal,
       errorTrap: { errors: state.errors, since: errorsSince },
 
@@ -856,6 +919,27 @@
       },
       ext: function (role) { return extOf(def.id, role); },
       errorsSince: errorsSince,
+
+      fail: function (check, expected, actual, extra) {
+        extra = extra || {};
+        var selector = extra.selector || failureSelector(def);
+        var node = extra.element || ctx.currentNode ||
+          (selector && ctx.mount ? ctx.mount.querySelector(selector) : null);
+        var started = ctx.result && ctx.result.timings ? ctx.result.timings.startedAt : Date.now();
+        var atMs = typeof extra.atMs === 'number' ? extra.atMs : Math.round(Date.now() - started);
+        return {
+          check: check,
+          expected: expected,
+          actual: actual,
+          selector: selector || '',
+          element: failureElement(node),
+          rule: extra.rule || failureRule(def),
+          phase: extra.phase || 'B',
+          atMs: atMs,
+          baseline: extra.baseline || '',
+          detail: extra.detail || ''
+        };
+      },
 
       describe: function (node) {
         if (!node) { return { tag: null, id: '', className: '' }; }
@@ -1002,7 +1086,8 @@
       info: function (msg) { log('INFO', def.id, msg); },
 
       marker: markerOf,
-      markerFormat: function (value) { return MARKER_FORMAT.test(String(value || '')); },
+      markerText: normalizeMarker,
+      markerFormat: function (value) { return MARKER_FORMAT.test(normalizeMarker(value)); },
       display: displayOf,
       style: styleValue,
 
@@ -1068,6 +1153,7 @@
       verdict: 'PENDING',
       attribution: '',
       evidence: '',
+      failure: null,
       needsRule: (def.needsRule || []).slice(),
       needsLog: !!def.needsLog,
       verify: !!def.verify,
@@ -1092,18 +1178,33 @@
 
   function renderCardState(def, result, label) {
     if (def._card) {
-      def._card.className = 'scenario' + (label === 'RUNNING' ? ' running' : '');
+      def._card.className = 'scenario' + (label === 'RUNNING' ? ' running' : '') + (label === 'FAIL' ? ' failed' : '');
     }
     if (def._badge) {
       def._badge.className = 'badge ' + badgeClass(label);
       def._badge.textContent = label;
     }
     if (def._evidence) { def._evidence.textContent = result.evidence || '—'; }
+    if (def._hint) { def._hint.hidden = label !== 'NEEDS-RULE'; }
+    if (def._failureBox) {
+      var failed = label === 'FAIL' && !!result.failure;
+      def._failureBox.hidden = !failed;
+      if (failed) {
+        def._failureText = failureText(result.failure);
+        def._failurePre.textContent = def._failureText;
+        def._failureBox.open = true;
+      } else {
+        def._failureText = '';
+        def._failurePre.textContent = '';
+        def._failureBox.open = false;
+      }
+    }
     if (def._pre) {
       def._pre.textContent = JSON.stringify({
         verdict: result.verdict,
         attribution: result.attribution,
         evidence: result.evidence,
+        failure: result.failure,
         notes: result.notes,
         phaseA: result.phaseA,
         phaseB: result.phaseB,
@@ -1116,6 +1217,7 @@
     result.verdict = (out && out.verdict) || result.verdict || 'PENDING';
     result.attribution = (out && out.attribution) || '';
     result.evidence = (out && out.evidence) || result.evidence || '';
+    if (out && out.failure) { result.failure = out.failure; }
     if (out && out.note) { result.notes.push(out.note); }
     if (out && out.needsLog) { result.needsLog = true; }
     if (out && out.verify) { result.verify = true; }
@@ -1135,9 +1237,28 @@
       result.attribution = 'page canary not detected';
     }
 
+    if (result.verdict === 'FAIL' && !result.failure) {
+      result.failure = {
+        check: def.id + '/UNSPECIFIED',
+        expected: 'no failure signature',
+        actual: result.evidence || 'failure reported without structured details',
+        selector: failureSelector(def),
+        element: '',
+        rule: failureRule(def),
+        phase: 'B',
+        atMs: Date.now() - result.timings.startedAt,
+        baseline: '',
+        detail: 'Harness fallback: this FAIL branch did not attach a structured failure.'
+      };
+    }
+    if (result.verdict !== 'FAIL') { result.failure = null; }
+
     result.timings.durationMs = Date.now() - result.timings.startedAt;
     results.set(def.id, result);
-    log('VERDICT', def.id, result.verdict + (result.attribution ? ' — ' + result.attribution : ''), {
+    var check = result.failure ? result.failure.check : '';
+    log('VERDICT', def.id, result.verdict + (result.attribution ? ' — ' + result.attribution : '') +
+      (check ? ' [' + check + ']' : ''), {
+      check: check || null,
       evidence: result.evidence
     });
     renderCardState(def, result, result.verdict);
@@ -1286,6 +1407,7 @@
         result.phaseB.insertions = externalInsertionsOf(nodeB);
         log('SNAPSHOT', def.id, 'Phase B snapshot after ' + result.phaseB.elapsedMs + ' ms; external=' + result.phaseB.external);
       }
+      if (typeof nodeB !== 'undefined' && nodeB) { ctx.currentNode = nodeB; }
       var out = safeVerdict(def, ctx, result);
       finalize(def, result, out);
       if (def.exclusive) { cleanupPageState(); }
@@ -1429,6 +1551,7 @@
         fin.result.phaseB.controlExternal = fin.ctx.ext('ctl');
         fin.result.phaseB.insertions = externalInsertionsOf(fin.nodeB);
         log('SNAPSHOT', fin.def.id, 'Phase B snapshot after ' + elapsed + ' ms; external=' + fin.result.phaseB.external);
+        fin.ctx.currentNode = fin.nodeB;
         finalize(fin.def, fin.result, safeVerdict(fin.def, fin.ctx, fin.result));
         if (fin.def.exclusive) { cleanupPageState(); }
       }
@@ -1496,6 +1619,7 @@
       item.result.phaseB.snapshot = snapshotFor(item.def, item.ctx, item.result, item.def._baitNode, 'B-final');
       item.result.phaseB.external = item.ctx.ext('B');
       item.result.phaseB.controlExternal = item.ctx.ext('ctl');
+      item.ctx.currentNode = item.def._baitNode;
       finalize(item.def, item.result, safeVerdict(item.def, item.ctx, item.result));
     }
     return true;
@@ -1783,7 +1907,8 @@
       scenarios: list.map(function (result) {
         return {
           id: result.id, title: result.title, verdict: result.verdict,
-          attribution: result.attribution, evidence: result.evidence
+          attribution: result.attribution, evidence: result.evidence,
+          failure: result.failure || null
         };
       }),
       rules: rules,
@@ -2037,11 +2162,11 @@
     var done = function (ok) {
       setText($('copy-status'), ok
         ? 'Copied ' + (label || 'text') + ' to the clipboard.'
-        : 'Clipboard blocked; the JSON is shown below for manual copy.');
+        : 'Clipboard blocked; the text is shown below for manual copy.');
       if (!ok) {
         var fallback = $('copy-fallback');
         if (fallback) {
-          fallback.textContent = text;
+          if ('value' in fallback) { fallback.value = text; } else { fallback.textContent = text; }
           show(fallback, true);
         }
       }
@@ -2057,46 +2182,95 @@
   }
 
   function renderRules() {
-    var host = $('rules-groups');
-    if (!host) { return; }
     var hostname = location.hostname || 'HOST';
     setText($('rule-host'), hostname);
-    var groups = pageId === 'index' ? PAGES : [pageMeta];
-    for (var i = 0; i < groups.length; i++) {
-      var meta = groups[i];
-      var details = document.createElement('details');
-      details.className = 'rulelist';
-      var summary = create('summary', null, meta.file + ' — ' + meta.ids);
-      details.appendChild(summary);
-      var list = document.createElement('ul');
-      for (var j = 0; j < meta.rules.length; j++) {
-        var rule = hostname + meta.rules[j];
-        var li = document.createElement('li');
-        var code = create('code', null, rule);
-        var button = create('button', 'ghost tiny', 'Copy');
-        button.type = 'button';
-        button.setAttribute('data-rule', rule);
-        button.addEventListener('click', function () {
-          var self = this;
-          copyText(self.getAttribute('data-rule'), 'rule').then(function (ok) {
-            self.textContent = ok ? 'Copied' : 'See fallback';
-            setTimeout(function () { self.textContent = 'Copy'; }, 1500);
-          });
-        });
-        li.appendChild(code);
-        li.appendChild(button);
-        list.appendChild(li);
+    setText($('setup-rule-host'), hostname);
+
+    var setupGroups = pageId === 'index' ? [PAGES[0]] : [pageMeta];
+    var setupRules = [];
+    for (var g = 0; g < setupGroups.length; g++) {
+      for (var r = 0; r < setupGroups[g].rules.length; r++) {
+        setupRules.push(setupGroups[g].rules[r]);
       }
-      details.appendChild(list);
-      host.appendChild(details);
     }
-    if (pageId !== 'index') {
-      host.appendChild(create('p', 'sub',
-        'Canary detection works without any rule: the page raw canary is unfiltered and needs no AdGuard rule. The rules above only exercise the positive and scenario-specific paths.'));
+    setText($('setup-rule-count'), setupRules.length);
+
+    var setupHost = $('setup-rules');
+    if (setupHost) {
+      var setupBox = create('div', 'rulelist setup-rulelist');
+      var setupList = document.createElement('ul');
+      for (var s = 0; s < setupRules.length; s++) {
+        appendRuleItem(hostname, setupRules[s], setupList);
+      }
+      setupBox.appendChild(setupList);
+      setupHost.appendChild(setupBox);
+      if (pageId !== 'index') {
+        setupHost.appendChild(create('p', 'sub',
+          'Canary detection works without any rule: the page raw canary is unfiltered and needs no AdGuard rule. The rules above only exercise the positive and scenario-specific paths.'));
+      }
     }
-    if (pageId !== 'index' && groups[0] && !groups[0].rules.length) {
-      host.appendChild(create('p', 'sub', 'This page needs no user rules.'));
+
+    var copyAll = $('copy-all-rules');
+    if (copyAll && !copyAll._csshcWired) {
+      copyAll._csshcWired = true;
+      copyAll.addEventListener('click', function () {
+        var button = this;
+        var text = setupRules.map(function (rule) { return hostname + rule; }).join('\n');
+        copyText(text, 'all rules').then(function (ok) {
+          button.textContent = ok ? 'Copied all rules' : 'See fallback';
+          setTimeout(function () { button.textContent = 'Copy all rules'; }, 1800);
+        });
+      });
     }
+
+    var reference = $('rules-groups');
+    if (reference) {
+      for (var i = 0; i < PAGES.length; i++) {
+        var meta = PAGES[i];
+        var details = document.createElement('details');
+        details.className = 'rulelist';
+        details.appendChild(create('summary', null, meta.file + ' — ' + meta.ids));
+        var list = document.createElement('ul');
+        for (var j = 0; j < meta.rules.length; j++) {
+          appendRuleItem(hostname, meta.rules[j], list);
+        }
+        details.appendChild(list);
+        reference.appendChild(details);
+      }
+    }
+  }
+
+  function appendRuleItem(hostname, suffix, list) {
+    var rule = hostname + suffix;
+    var li = document.createElement('li');
+    var code = create('code', null, rule);
+    var button = create('button', 'ghost tiny', 'Copy');
+    button.type = 'button';
+    button.setAttribute('data-rule', rule);
+    button.addEventListener('click', function () {
+      var self = this;
+      copyText(self.getAttribute('data-rule'), 'rule').then(function (ok) {
+        self.textContent = ok ? 'Copied' : 'See fallback';
+        setTimeout(function () { self.textContent = 'Copy'; }, 1500);
+      });
+    });
+    li.appendChild(code);
+    li.appendChild(button);
+    list.appendChild(li);
+  }
+
+  function ruleDisplay(hostname, suffix) {
+    var rules = pageId === 'index' ? PAGES[0].rules : pageMeta.rules;
+    for (var i = 0; i < rules.length; i++) {
+      var rule = rules[i];
+      if (rule === suffix || rule === '##' + suffix || rule.indexOf(suffix) === 0) {
+        return hostname + rule;
+      }
+    }
+    if (suffix.indexOf('##') === 0 || suffix.indexOf('$#') === 0 || suffix.indexOf('#?#') === 0) {
+      return hostname + suffix;
+    }
+    return hostname + '##' + suffix;
   }
 
   function initNav() {
@@ -2184,9 +2358,46 @@
       card.appendChild(head);
 
       if (def.expect) { card.appendChild(create('p', 'expect', def.expect)); }
+      if (def.note) { card.appendChild(create('p', 'scenario-note', def.note)); }
 
       var evidence = create('code', 'evidence', '—');
       card.appendChild(evidence);
+
+      var hint = null;
+      if (def.needsRule && def.needsRule.length) {
+        var ruleHost = location.hostname || 'HOST';
+        hint = create('div', 'needs-rule-hint');
+        hint.hidden = true;
+        hint.appendChild(create('strong', null, 'Add: '));
+        for (var r = 0; r < def.needsRule.length; r++) {
+          if (r) { hint.appendChild(document.createTextNode(' · ')); }
+          hint.appendChild(create('code', null, ruleDisplay(ruleHost, def.needsRule[r])));
+        }
+        hint.appendChild(document.createTextNode(' '));
+        var rulesLink = create('a', null, '↑ rules');
+        rulesLink.href = '#setup';
+        hint.appendChild(rulesLink);
+        card.appendChild(hint);
+      }
+
+      var failureBox = document.createElement('details');
+      failureBox.className = 'failure-details';
+      failureBox.hidden = true;
+      failureBox.appendChild(create('summary', null, 'What failed'));
+      var failurePre = create('pre', 'failure-fields', '');
+      failureBox.appendChild(failurePre);
+      var failureButton = create('button', 'ghost tiny', 'Copy failure details');
+      failureButton.type = 'button';
+      let currentDef = def;
+      failureButton.addEventListener('click', function () {
+        var self = this;
+        copyText(currentDef._failureText || '', 'failure details').then(function (ok) {
+          self.textContent = ok ? 'Copied failure details' : 'See fallback';
+          setTimeout(function () { self.textContent = 'Copy failure details'; }, 1500);
+        });
+      });
+      failureBox.appendChild(failureButton);
+      card.appendChild(failureBox);
 
       if (def.fixture || def.build) {
         var fixture = create('div', 'fixture');
@@ -2218,6 +2429,10 @@
       def._card = card;
       def._badge = badge;
       def._evidence = evidence;
+      def._hint = hint;
+      def._failureBox = failureBox;
+      def._failurePre = failurePre;
+      def._failureText = '';
       def._pre = pre;
       if (def.postRender) {
         try { def.postRender(def, card); } catch (err) { log('ERROR', def.id, 'postRender: ' + errText(err)); }
@@ -2344,7 +2559,7 @@
       },
       verdict: function (fx, ctx) {
         var s = fx.phaseB.snapshot || {};
-        var m = s.marker || '';
+        var m = ctx.markerText(s.marker);
         var d = s.display || '';
         var evidence = 'E03 marker="' + m + '" display=' + (d || '—') + ' counter=n/a';
         if (!m && d !== 'none') {
@@ -2376,7 +2591,7 @@
       snapshot: function (ctx, node) { return { marker: ctx.marker(node), display: ctx.display(node) }; },
       verdict: function (fx, ctx) {
         var s = fx.phaseB.snapshot || {};
-        var m = s.marker || '';
+        var m = ctx.markerText(s.marker);
         var ok = ctx.markerFormat(m);
         var evidence = 'E04 marker="' + m + '" format=' + ok;
         if (!ctx.detected()) {
@@ -2384,7 +2599,12 @@
         }
         if (!m) { return { verdict: 'NEEDS-RULE', evidence, note: 'No marker: add HOST##.csshc-attached and reload.' }; }
         if (ok) { return { verdict: 'PASS', evidence, note: 'Marker has the documented format.' }; }
-        return { verdict: 'FAIL', evidence, note: 'Marker is present but malformed.' };
+        return {
+          verdict: 'FAIL', evidence,
+          note: 'Marker is present but malformed.',
+          failure: ctx.fail('E04/MARKER_FORMAT', 'marker matches /^["\']?adguard\\d+%3B\\d+["\']?$/',
+            'marker="' + m + '"', { selector: '.csshc-attached', detail: 'format=false' })
+        };
       }
     });
 
@@ -2401,7 +2621,7 @@
       snapshot: function (ctx, node) { return { marker: ctx.marker(node), display: ctx.display(node) }; },
       verdict: function (fx, ctx) {
         var s = fx.phaseB.snapshot || {};
-        var m = s.marker || '';
+        var m = ctx.markerText(s.marker);
         var markers = m ? 1 : 0;
         var evidence = 'E05 markers=' + markers + ' value="' + m + '"';
         if (!ctx.detected()) {
@@ -2428,7 +2648,7 @@
       snapshot: function (ctx, node) { return { marker: ctx.marker(node), display: ctx.display(node) }; },
       verdict: function (fx, ctx) {
         var s = fx.phaseB.snapshot || {};
-        var m = s.marker || '';
+        var m = ctx.markerText(s.marker);
         var evidence = 'E06 marker="' + m + '" check=element-column';
         if (!ctx.detected()) {
           return { verdict: 'NOT DETECTED', evidence, note: 'No marker is observable; the rule may be missing or the statistics setting may be off.' };
@@ -2460,8 +2680,8 @@
       },
       verdict: function (fx, ctx) {
         var s = fx.phaseB.snapshot || {};
-        var em = s.marker || '';
-        var bm = s.beforeMarker || '';
+        var em = ctx.markerText(s.marker);
+        var bm = ctx.markerText(s.beforeMarker);
         var rd = s.beforeDisplay || '';
         var ruleEffect = bm !== '' || rd === 'none';
         var evidence = 'E07 elMarker="' + em + '" beforeMarker="' + bm + '"';
@@ -2498,15 +2718,22 @@
       },
       verdict: function (fx, ctx) {
         var s = fx.phaseB.snapshot || {};
-        var pm = s.parentMarker || '';
-        var cm = s.childMarker || '';
+        var pm = ctx.markerText(s.parentMarker);
+        var cm = ctx.markerText(s.childMarker);
         var pd = s.parentDisplay || '';
         var evidence = 'E08 parent="' + pm + '" child="' + cm + '"';
         if (!pm && pd !== 'none') {
           return { verdict: 'NEEDS-RULE', evidence, note: 'Parent has no marker: add HOST##.csshc-parent and reload.' };
         }
         if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Parent marker seen without page canary detection.' }; }
-        if (cm) { return { verdict: 'FAIL', evidence, note: 'The child inherited the marker; inherits:false did not hold.' }; }
+        if (cm) {
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'The child inherited the marker; inherits:false did not hold.',
+            failure: ctx.fail('E08/INHERIT', 'child .csshc-kid marker is empty', 'child marker="' + cm + '"',
+              { selector: '.csshc-kid', element: firstIn(ctx.def._baitNode, '.csshc-kid'), detail: 'parent marker="' + pm + '"' })
+          };
+        }
         return { verdict: 'PASS', evidence, note: 'Parent marker present, child marker empty.' };
       }
     });
@@ -2528,7 +2755,7 @@
       snapshot: function (ctx, node) { return { marker: ctx.marker(node), display: ctx.display(node) }; },
       verdict: function (fx, ctx) {
         var s = fx.phaseB.snapshot || {};
-        var m = s.marker || '';
+        var m = ctx.markerText(s.marker);
         var d = s.display || '';
         var evidence = 'E09 marker="' + m + '" display=' + (d || '—');
         if (!m && d !== 'none') {
@@ -2569,7 +2796,13 @@
           return { verdict: 'NOT DETECTED', evidence, note: 'The counter was not detected, so malformed-marker handling was not exercised.' };
         }
         if (errs.length) {
-          return { verdict: 'FAIL', evidence, note: 'A window error was observed after the malformed markers existed: ' + errs[0].message };
+          return {
+            verdict: 'FAIL', evidence,
+            note: 'A window error was observed after the malformed markers existed: ' + errs[0].message,
+            failure: ctx.fail('E10/MARKER_ERROR', 'no uncaught window error while malformed markers are attached',
+              'window error: ' + (errs[0].message || 'unknown'),
+              { selector: '.csshc-badmark1', element: firstIn(ctx.def._baitNode, '.csshc-badmark1'), rule: 'none', detail: 'errors=' + errs.length })
+          };
         }
         return { verdict: 'PASS', evidence, note: 'No window error was observed while the malformed markers were attached.' };
       }
@@ -2579,6 +2812,7 @@
       id: 'E11', kind: 'attached', title: 'ExtendedCss style rule',
       expect: 'A $# rule applies its style; it does not set --adguard-hit on the element.',
       needsRule: ['$#.csshc-ext'], windowMs: 600, phaseA: 'none', needsLog: true,
+      note: 'Stored-but-unapplied $# rule → NEEDS-RULE; an applied #$# (uBO-style) rule takes the native --adguard-hit marker path → VERIFY; never PASS.',
       fixture: function () {
         var node = document.createElement('div');
         node.className = 'csshc-ext';
@@ -2589,10 +2823,10 @@
       verdict: function (fx, ctx) {
         var s = fx.phaseB.snapshot || {};
         var bg = s.background || '';
-        var m = s.marker || '';
+        var m = ctx.markerText(s.marker);
         var evidence = 'E11 bg=' + (bg || '—') + ' marker="' + m + '"';
         if (bg !== 'rgb(1, 2, 3)') {
-          return { verdict: 'NEEDS-RULE', evidence, note: 'Background is still the page default: add the .csshc-ext $# rule and reload.' };
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Background is still the page default. Either the .csshc-ext $# rule is missing, or the tested build stored it but did not apply it (known issue); add the rule, reload, and check the Filtering Log.' };
         }
         if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Style applied without page canary detection.' }; }
         if (m === '') {
@@ -2609,6 +2843,7 @@
       id: 'E12', kind: 'attached', title: 'ExtendedCss with existing content',
       expect: 'A $# rule that sets content: keep must not blank the page-owned content.',
       needsRule: ['$#.csshc-content'], windowMs: 600, phaseA: 'none', verify: true,
+      note: 'Stored-but-unapplied $# rule → NEEDS-RULE; an applied #$# (uBO-style) rule takes the native --adguard-hit marker path → VERIFY; never PASS.',
       fixture: function () {
         var node = document.createElement('div');
         node.className = 'csshc-content';
@@ -2619,16 +2854,21 @@
       verdict: function (fx, ctx) {
         var s = fx.phaseB.snapshot || {};
         var content = s.content || '';
-        var m = s.marker || '';
+        var m = ctx.markerText(s.marker);
         var evidence = 'E12 content=' + (content || '—') + ' marker="' + m + '"';
         if (content.indexOf('orig') !== -1) {
-          return { verdict: 'NEEDS-RULE', evidence, note: 'Content is still the page default: add the .csshc-content $# rule and reload.' };
+          return { verdict: 'NEEDS-RULE', evidence, note: 'Content is still the page default. Either the .csshc-content $# rule is missing, or the tested build stored it but did not apply it (known issue); add the rule, reload, and check the Filtering Log.' };
         }
         if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Content changed without page canary detection.' }; }
         if (content.indexOf('keep') !== -1) {
           return { verdict: 'VERIFY', evidence, note: 'The page-owned content was preserved; the unsettled claim stays VERIFY.' };
         }
-        return { verdict: 'FAIL', evidence, note: 'The rule blanked the page-owned content.' };
+        return {
+          verdict: 'FAIL', evidence,
+          note: 'The rule blanked the page-owned content.',
+          failure: ctx.fail('E12/CONTENT_BLANKED', 'content contains "keep"', 'content=' + (content || '—'),
+            { selector: '.csshc-content', detail: 'marker="' + m + '"' })
+        };
       }
     });
 
@@ -2651,7 +2891,7 @@
         var s = fx.phaseB.snapshot || {};
         var d = s.display || '';
         var connected = s.connected !== false;
-        var m = s.marker || '';
+        var m = ctx.markerText(s.marker);
         var hidden = d === 'none' || !connected;
         var evidence = 'E13 display=' + (d || '—') + ' connected=' + connected + ' marker="' + m + '"';
         if (!hidden && !m) {
