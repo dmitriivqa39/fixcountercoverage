@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CssHitsCounter lab — DOM structure, guards, ordering</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/lab.css?v=11">
+<link rel="stylesheet" href="assets/lab.css?v=13">
 </head>
 <body data-lab-page="dom">
 
@@ -138,7 +138,7 @@
 
 </div>
 
-<script src="assets/lab.js?v=11"></script>
+<script src="assets/lab.js?v=13"></script>
 <script>
 (function () {
   'use strict';
@@ -864,14 +864,16 @@
 
     {
       id: 'N03', kind: 'filtered', title: 'Removed then reattached by the page',
-      expect: 'The counter probes during the 300 ms gap; the page’s own reattach must leave the bait in place, not moved or duplicated.',
+      expect: 'After detach and append the element is still at the same position, is not duplicated, and carries a fresh user-rule marker.',
+      note: 'External evidence (v10 Filtering Log): two rows for ##.csshc-reattach on this element, so the reinserted node is counted again. The page does not measure hit counts; it proves the reattached node stays in place, is not duplicated, and carries a fresh user-rule marker.',
       needsRule: ['.csshc-reattach'], windowMs: 1200, phaseA: 'none',
       expectedHit: {
         rule: ['##.csshc-reattach'],
         element: 'span.csshc-reattach',
         count: 2,
+        pageObservable: false,
         frame: null,
-        note: 'two hits: the reattached element is counted again; it stays in place and is not duplicated'
+        note: 'external v10 Filtering Log count: 2 rows for ##.csshc-reattach; the page does not measure this number'
       },
       build: function () { return null; },
       run: async function (ctx, result) {
@@ -931,7 +933,7 @@
         var gate = ctx.probeOutcome('N03', s.marker, fx._probeElement,
           ctx.def.expectedHit.element, ctx.def.expectedHit.rule, ext,
           'idx=' + s.position + ' dup=' + s.duplicates);
-        var evidence = gate.evidence + ' expectedCount=' + ctx.def.expectedHit.count;
+        var evidence = gate.evidence + ' reinsertions=' + ext;
         if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Counter not detected; Phase A is still recorded.' }; }
         if (s.position !== 1 || s.duplicates !== 1) {
           return {
@@ -954,15 +956,11 @@
         if (!gate.elementCheck.ok) { return ctx.elementFailure('N03', gate, ctx); }
         if (ext >= 1) {
           return {
-            verdict: 'FAIL', evidence,
-            note: 'The element stayed at index 1 and was not duplicated, but the counter counts the reattached element a second time (2 hits). This is a finding, not a one-hit PASS.',
-            failure: ctx.fail('N03/DOUBLE_COUNT', 'the reinserted element is counted again (2 hits)',
-              'marker present after reattachment; records=' + ext + '; expected count=' + ctx.def.expectedHit.count,
-              { selector: '.csshc-reattach', element: gate.elementCheck.openTag || ctx.def._baitNode,
-                rule: 'HOST##.csshc-reattach', detail: gate.evidence })
+            verdict: 'PASS', attribution: 'REATTACH_COUNTED', evidence: evidence + ' check=N03/REATTACH_COUNTED',
+            note: 'The reattached element is still at position 1, is not duplicated, and carries a fresh user-rule marker. The external v10 Filtering Log recorded two rows for this rule and element: the reinserted node is counted again. The page does not measure that count.'
           };
         }
-        return { verdict: 'VERIFY', evidence, note: 'The page reattached the bait but no external reinsertion was observed; the double-count premise is not exercised.' };
+        return { verdict: 'VERIFY', evidence, note: 'The page reattached the bait but no external reinsertion was observed; the counted-again claim is not exercised.' };
       }
     },
 

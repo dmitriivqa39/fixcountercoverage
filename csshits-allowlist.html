@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CssHitsCounter lab — allowlist / pause protection</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="assets/lab.css?v=13">
+</head>
+<body data-lab-page="allowlist">
+
+<div class="banner err" id="file-banner" hidden>
+  <strong>Opened over file://.</strong> The AdGuard content script does not run on
+  <code>file:</code> pages; every scenario will report NOT DETECTED. Serve the folder:
+  <code>python -m http.server 8000</code>, then open
+  <code>http://localhost:8000/csshits-allowlist.html</code>.
+</div>
+<noscript>
+  <div class="banner warn">
+    This lab needs JavaScript: it builds the fixtures, runs the passive suite, and renders
+    the verdicts.
+  </div>
+</noscript>
+
+<div class="container">
+
+  <header class="page-head">
+    <h1>Allowlist / pause protection</h1>
+    <p class="lede">
+      This page tests whether <code>CssHitsCounter</code> touches a page it must leave
+      alone. The control is hidden by a lab rule while filtering is on; when it is visible,
+      the page is allowlisted or protection is paused. A rule-free canary proves whether the
+      counter still ran, and a placeholder select records the damage.
+    </p>
+    <p class="url-line">
+      <span class="badge off" id="publish-badge">not published</span>
+      Results publish to <code>localStorage</code> on this origin after a run.
+      Choose one setup below, <strong>reload</strong>, then run once.
+    </p>
+  </header>
+
+  <section class="card" aria-labelledby="status-title">
+    <h2 id="status-title">Counter status</h2>
+    <div class="row">
+      <span class="label">Page raw canary</span>
+      <span class="value"><span class="badge warn" id="canary-badge">checking</span></span>
+    </div>
+    <div class="row">
+      <span class="label">External insertions observed</span>
+      <span class="value mono" id="ext-count">0</span>
+    </div>
+    <div class="row">
+      <span class="label">Last event</span>
+      <span class="value mono" id="last-event">—</span>
+    </div>
+    <p class="sub mono" id="canary-via">no external reinsertion observed</p>
+  </section>
+
+  <section class="card setup-card" id="setup" aria-labelledby="prereq-title">
+    <h2 id="prereq-title">Before you run</h2>
+    <ol class="setup-list">
+      <li>
+        <strong>Serve over http(s).</strong> A <code>file://</code> page gets no content
+        script; serve this folder with <code>python -m http.server 8000</code>.
+        <a href="index.html#prereq-title">Hub prerequisites</a>.
+      </li>
+      <li>
+        <strong>Enable hit statistics.</strong> Turn on “Send statistics for ad filters
+        usage” / “Help develop AdGuard filters” (Options → General → Miscellaneous), or keep
+        the Filtering Log window open. Reload after changing the setting or rules.
+        Statistics must be <strong>on</strong> for the pause-protection FAIL case and
+        <strong>off</strong> for the statistics-off silence case.
+      </li>
+      <li>
+        <strong>Rules this page needs (<span id="setup-rule-count">0</span>).</strong>
+        <div class="setup-rules">
+          <div class="setup-rules-head">
+            <button type="button" id="copy-all-rules">Copy all rules</button>
+            <span class="sub">
+              Host <code id="setup-rule-host">localhost</code> — no port; use
+              <code>localhost</code> locally or <code>dmitriivqa39.github.io</code> on Pages.
+            </span>
+          </div>
+          <div id="setup-rules"></div>
+          <p class="sub">
+            Add to <strong>AdGuard → Filters → User rules</strong>, one per line, save, reload.
+            Full all-page reference: <a href="index.html#rules-title">hub rules</a>.
+          </p>
+
+          <span class="sub" id="copy-status">Copy a rule or the page report with the buttons above.</span>
+          <textarea id="copy-fallback" class="raw" rows="4" readonly hidden></textarea>
+        </div>
+      </li>
+      <li>
+        <strong>Choose one setup, reload, then run once.</strong>
+        <ul>
+          <li>
+            <strong>Allowlist this origin</strong> (add <code>localhost</code> /
+            <code>dmitriivqa39.github.io</code> to the Allowlist, or add a
+            <code>@@||HOST^$document</code> user rule): the control is visible and the
+            counter must not run → <strong>NO ACTIVITY</strong>.
+          </li>
+          <li>
+            <strong>Pause protection</strong> (the popup’s Pause button or the per-site
+            switch, so <code>adguard-disabled=true</code>): the control is visible and the
+            counter must not run → the #3686 defect makes it <strong>FAIL</strong>.
+          </li>
+          <li>
+            <strong>Turn statistics off</strong> and also allowlist this origin or pause
+            protection, so the control stays visible: → <strong>NO ACTIVITY</strong>.
+          </li>
+          <li>
+            If the control stays hidden, filtering is still on for this page:
+            <strong>SETUP</strong> asks you to pause or allowlist first. Nothing is judged.
+          </li>
+        </ul>
+        One passive run per page load; reload between runs.
+      </li>
+    </ol>
+  </section>
+
+  <section class="card" aria-labelledby="suite-title">
+    <h2 id="suite-title">A01 — counter on an unfiltered page</h2>
+    <p class="sub">
+      One passive run: Phase A records the browser’s own placeholder reset, then Phase B
+      waits 1.2 s for the counter to reinsert the rule-free canary or the detached
+      placeholder. Approx. 5 s including the 3 s canary wait.
+    </p>
+    <div class="controls">
+      <button type="button" id="run-suite">Run all</button>
+      <button class="ghost" type="button" id="stop-suite" disabled>Stop</button>
+      <button class="ghost" type="button" id="copy-page-json">Copy page report</button>
+      <button class="ghost" type="button" id="reload-page">Reload page</button>
+    </div>
+    <div class="progress-wrap">
+      <progress id="suite-progress" max="1" value="0">0 / 0</progress>
+      <span id="progress-text">0 / 0</span>
+      <span class="sub" id="run-hint">One passive run per page load; reload between runs.</span>
+    </div>
+    <p class="headline off" id="page-verdict">No results yet.</p>
+    <p class="sub" id="page-counts">0 total</p>
+    <div id="scenarios"></div>
+    <details id="event-log">
+      <summary>Event log (newest first, fixed 200-row pool)</summary>
+      <ol class="log" id="log-pool"></ol>
+    </details>
+  </section>
+
+  <section class="card" aria-labelledby="states-title">
+    <h2 id="states-title">Scenario states</h2>
+    <p>
+      The page decides from three page-observable signals only: the control’s computed
+      visibility, whether the rule-free canary (or any external reinsertion) was observed,
+      and the select’s <code>pre</code>/<code>final</code> index plus <code>change</code>
+      count.
+    </p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Control <code>.csshc-ctl</code></th>
+            <th>Rule-free canary / external reinsertion</th>
+            <th>Select <code>pre → final</code>, <code>change</code></th>
+            <th>A01 verdict</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>hidden</td>
+            <td>any</td>
+            <td>any</td>
+            <td><strong>SETUP</strong> — filtering is still on for this page; pause protection or add the origin to the Allowlist, then reload. Not FAIL, not PASS.</td>
+          </tr>
+          <tr>
+            <td>visible</td>
+            <td>reinserted (any count)</td>
+            <td>any</td>
+            <td><strong>FAIL</strong> — <code>A01/COUNTER_ON_UNFILTERED_PAGE</code>; expected 0 insertions, actual count/timings and the select reset are in the failure block.</td>
+          </tr>
+          <tr>
+            <td>visible</td>
+            <td>none</td>
+            <td><code>pre = final</code>, <code>change = 0</code></td>
+            <td><strong>NO ACTIVITY</strong> (INFO, never PASS) — expected silence when the origin is allowlisted or statistics are off; the page cannot read the extension’s statistics setting.</td>
+          </tr>
+          <tr>
+            <td>visible</td>
+            <td>none</td>
+            <td>untouched</td>
+            <td><strong>NOT DETECTED</strong> over <code>file://</code> — no content script, the normal extension-absent result.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note info">
+      <strong>Honesty rule.</strong> “No counter ran” is not proof that the statistics
+      setting is off. An allowlisted origin and statistics-off both look like silence to the
+      page, so that state is reported as NO ACTIVITY and is not allowed to become PASS.
+      Only an external reinsertion of a ledgered node is detection. Over http(s) the page
+      also cannot prove that an absent extension is absent rather than silent, so that case
+      shares NO ACTIVITY; over <code>file://</code> no content script is possible and the
+      result is NOT DETECTED.
+    </p>
+  </section>
+
+  <section class="card" aria-labelledby="issue-title">
+    <h2 id="issue-title">Why this page exists</h2>
+    <p>
+      Issue #3686 reports that the counter bypasses the Allowlist / Pause Protection and
+      still mutates the live DOM. The measured AdGuard 5.6.2.9 behaviour is split:
+    </p>
+    <ul>
+      <li>
+        <strong>Allowlisted origin, statistics on:</strong> the counter never starts — no
+        canary reinsertion, no marker, the select is untouched. A01 reports NO ACTIVITY
+        (INFO) when it is served over http(s).
+      </li>
+      <li>
+        <strong>Protection paused, statistics on:</strong> no rules apply (the control is
+        visible), yet the counter runs: the rule-free canary and the detached placeholder
+        are reinserted about every 100 ms, and the select resets from the page’s selected C
+        to A with no <code>change</code> event. A01 reports FAIL.
+      </li>
+      <li>
+        <strong>Statistics off:</strong> the counter does not start, so the page is silent;
+        pause or allowlist the origin first so the control is visible and A01 can report
+        NO ACTIVITY.
+      </li>
+    </ul>
+    <p class="sub">
+      The FAIL card is the #3686 signature. The page is a detector, not a version-specific
+      hard-coded reproducer: it reports what the extension in front of it actually does.
+    </p>
+  </section>
+
+  <section class="card" aria-labelledby="report-title">
+    <h2 id="report-title">Page report JSON</h2>
+    <details>
+      <summary>Current page payload</summary>
+      <pre id="page-json-pre">{}</pre>
+    </details>
+  </section>
+
+  <footer>
+    <p>
+      CssHitsCounter lab · allowlist / pause protection page · static, no build, no external
+      requests. <a href="index.html">← Hub</a> ·
+      prev: <a href="csshits-modern.html">P7 hypotheses</a>
+    </p>
+  </footer>
+
+</div>
+
+<script src="assets/lab.js?v=13"></script>
+<script>
+(function () {
+  'use strict';
+
+  var csshc = window.__csshc;
+  var control = null;
+  var changeCounters = new WeakMap();
+
+  function addSelect(ctx, role) {
+    var select = document.createElement('select');
+    select.className = 'csshc-select';
+    var placeholder = document.createElement('option');
+    placeholder.value = 'loading';
+    placeholder.textContent = 'Loading…';
+    placeholder.setAttribute('selected', '');
+    placeholder.className = 'csshc-allow-ph';
+    select.appendChild(placeholder);
+
+    var counter = { count: 0 };
+    select.addEventListener('change', function () { counter.count++; }, { signal: ctx.abortSignal });
+    changeCounters.set(select, counter);
+
+    return { select: select, ph: placeholder, change: counter };
+  }
+
+  function attachSelect(ctx, role, info) {
+    ctx.attach(ctx.slot(role), info.select, null, role);
+  }
+
+  // The page selects C; the placeholder is the detached option the counter
+  // must not restore. Keep this class rule-free: only the reinsertion proves
+  // the counter ran, not a marker or a hidden rule.
+  function fillRealOptions(info) {
+    var values = ['a', 'b', 'c', 'd'];
+    for (var i = 0; i < values.length; i++) {
+      var option = document.createElement('option');
+      option.value = values[i];
+      option.textContent = values[i].toUpperCase();
+      info.select.appendChild(option);
+    }
+    info.select.value = 'c';
+  }
+
+  function selectState(ctx, info) {
+    var state = ctx.selectionState(info.select);
+    var counter = changeCounters.get(info.select);
+    state.change = counter ? counter.count : 0;
+    state.placeholderAttached = !!info.ph.parentNode;
+    return state;
+  }
+
+  function controlDisplay(ctx) {
+    return control ? ctx.display(control) : '';
+  }
+
+  function controlVisible(ctx) {
+    return !!control && ctx.display(control) !== 'none';
+  }
+
+  function timeline(records) {
+    var out = { count: records.length, firstAt: 0, lastAt: 0, intervals: [], records: records };
+    if (!records.length) { return out; }
+    out.firstAt = records[0].at;
+    out.lastAt = records[records.length - 1].at;
+    for (var i = 1; i < records.length; i++) {
+      out.intervals.push(records[i].at - records[i - 1].at);
+    }
+    return out;
+  }
+
+  function formatTimeline(label, info) {
+    if (!info || !info.count) { return label + '=0'; }
+    return label + '=' + info.count + ' first=' + info.firstAt + 'ms last=' + info.lastAt +
+      'ms' + (info.intervals.length ? ' intervals=[' + info.intervals.join(',') + ']' : '');
+  }
+
+  csshc.defineAll([
+    {
+      id: 'A01',
+      kind: 'filtered',
+      title: 'Counter runs on a page filtering must leave alone',
+      expect: 'With the control visible (allowlisted or paused) and statistics on, the rule-free canary and the detached placeholder must see 0 external reinsertions and the select must keep the page’s selected C. Any external reinsertion is the #3686 defect.',
+      needsRule: ['.csshc-ctl'],
+      windowMs: 1200,
+      exclusive: true,
+      fixture: function () {
+        // Hidden by HOST##.csshc-ctl while filtering is on. Visible means the
+        // page is allowlisted, paused, or the extension is absent.
+        control = document.createElement('div');
+        control.className = 'csshc-ctl';
+        control.textContent = 'filtering control';
+        return control;
+      },
+      run: async function (ctx, result) {
+        /* -------- Phase A: browser baseline (page-owned) -------- */
+        result.phaseA.status = 'running';
+        var a = addSelect(ctx, 'A');
+        attachSelect(ctx, 'A', a);
+        result.phaseA.baseline = selectState(ctx, a);
+
+        ctx.detach(a.ph, 'A');
+        fillRealOptions(a);
+        result.phaseA.pre = selectState(ctx, a);
+
+        ctx.attach(a.select, a.ph, a.select.firstChild, 'A');
+        result.phaseA.during = selectState(ctx, a);
+
+        ctx.detach(a.ph, 'A');
+        result.phaseA.after = selectState(ctx, a);
+        result.phaseA.status = 'done';
+        result.phaseA.note = 'browser baseline: the page removes the placeholder, appends A–D and selects C, reinserts the placeholder at position 0, then removes it; the selection ends at A (idx 0) without a change event. Phase A is excluded from the verdict.';
+        ctx.log('PHASE_A', 'placeholder pre idx ' + result.phaseA.pre.index +
+          ' → during idx ' + result.phaseA.during.index +
+          ' → after idx ' + result.phaseA.after.index);
+
+        /* -------- Phase B: measured window -------- */
+        result.phaseB.status = 'running';
+        var b = addSelect(ctx, 'B');
+        attachSelect(ctx, 'B', b);
+        result.phaseB.baseline = selectState(ctx, b);
+
+        var canary = document.createElement('div');
+        canary.className = 'csshc-canary-raw';
+        canary.setAttribute('aria-hidden', 'true');
+        ctx.attach(ctx.slot('B'), canary, null, 'B');
+
+        ctx.detach(b.ph, 'B');
+        fillRealOptions(b);
+        var canaryEntry = ctx.detach(canary, 'B');
+        result.phaseB.afterDetach = selectState(ctx, b);
+        result.phaseB.canaryElement = ctx.openTagOf(canary);
+        result.phaseB.selectElement = ctx.openTagOf(b.select);
+
+        // Test hook for an outside driver: it reinserts the ledgered canary
+        // and the detached placeholder without the page ownership token, so
+        // the harness records an external reinsertion exactly like the
+        // counter's MutationObserver would. It is removed after the window.
+        csshc._a01 = {
+          ready: true,
+          select: b.select,
+          placeholder: b.ph,
+          canary: canary,
+          simulate: function () {
+            if (canaryEntry && canaryEntry.target && canaryEntry.target.isConnected &&
+              !canary.parentNode) {
+              canaryEntry.target.appendChild(canary);
+            }
+            if (!b.ph.parentNode && b.select.isConnected) {
+              b.select.insertBefore(b.ph, b.select.firstChild);
+            }
+            setTimeout(function () {
+              if (canary.parentNode) { canary.remove(); }
+              if (b.ph.parentNode) { b.ph.remove(); }
+            }, 10);
+            return true;
+          }
+        };
+
+        var timing;
+        try {
+          timing = await ctx.window(1200);
+        } finally {
+          if (csshc._a01) {
+            csshc._a01.ready = false;
+            delete csshc._a01;
+          }
+        }
+
+        result.phaseB.status = 'done';
+        result.phaseB.elapsedMs = timing.elapsedMs;
+        result.phaseB.windowMs = 1200;
+
+        var canaryRecords = ctx.insertionRecords(canary);
+        var selectRecords = ctx.insertionRecords(b.ph);
+        var canaryTimeline = timeline(canaryRecords);
+        var selectTimeline = timeline(selectRecords);
+
+        result.phaseB.snapshot = selectState(ctx, b);
+        result.phaseB.canaryInsertions = canaryRecords.length;
+        result.phaseB.canaryTimeline = canaryTimeline;
+        result.phaseB.selectExternal = selectRecords.length;
+        result.phaseB.selectTimeline = selectTimeline;
+        result.phaseB.external = canaryRecords.length + selectRecords.length;
+        result.phaseB.insertions = result.phaseB.external;
+        result.phaseB.controlExternal = 0;
+        result.phaseB.controlDisplay = controlDisplay(ctx);
+        result.phaseB.controlVisible = controlVisible(ctx);
+        result.phaseB.controlElement = control ? ctx.openTagOf(control) : '';
+        result.phaseB.rawCanary = ctx.rawCanary();
+        result.phaseB.pageCanaryInsertions = result.phaseB.rawCanary.insertions;
+
+        ctx.log('SNAPSHOT', 'A01 control display=' + (result.phaseB.controlDisplay || '?') +
+          ' external=' + result.phaseB.external +
+          ' (canary=' + result.phaseB.canaryInsertions + ', select=' + result.phaseB.selectExternal + ')' +
+          ' select idx ' + result.phaseB.afterDetach.index + ' → ' + result.phaseB.snapshot.index +
+          ' change=' + result.phaseB.snapshot.change);
+      },
+      verdict: function (fx, ctx) {
+        var b = fx.phaseB || {};
+        var a = fx.phaseA || {};
+        var pre = b.afterDetach || {};
+        var final = b.snapshot || {};
+        var canaryInfo = b.canaryTimeline || { count: 0 };
+        var selectInfo = b.selectTimeline || { count: 0 };
+        var external = b.external || 0;
+        var raw = b.rawCanary || ctx.rawCanary() || { insertions: 0 };
+        var phaseAEcho = a.echoExternal || 0;
+        var detected = ctx.detected() || external > 0 || raw.insertions > 0;
+        var visible = b.controlVisible === true;
+        var display = b.controlDisplay || '?';
+        var change = final.change || 0;
+        var preIdx = pre.index === undefined ? '?' : pre.index;
+        var finalIdx = final.index === undefined ? '?' : final.index;
+        var preVal = pre.value === undefined ? '?' : pre.value;
+        var finalVal = final.value === undefined ? '?' : final.value;
+        var evidence = 'A01 control=' + display + ' (' + (visible ? 'visible' : 'hidden') + ')' +
+          ' counter=' + (detected ? 'yes' : 'no') +
+          ' external=' + external + ' (canary=' + (b.canaryInsertions || 0) +
+          ', select=' + (b.selectExternal || 0) + ')' +
+          (phaseAEcho ? ' phaseA_echo=' + phaseAEcho : '') +
+          ' select ' + preIdx + ' ("' + preVal + '") → ' + finalIdx + ' ("' + finalVal + '")' +
+          ' change=' + change;
+
+        if (!visible) {
+          return {
+            verdict: 'SETUP',
+            evidence: evidence,
+            note: 'Filtering is still ON for this page: the control is hidden. Pause protection for this origin, or add it to the Allowlist, then reload. Nothing is being judged yet.'
+          };
+        }
+
+        if (detected || external > 0) {
+          var actual = external + ' external reinsertion' + (external === 1 ? '' : 's') +
+            ' (rule-free canary ' + (b.canaryInsertions || 0) +
+            ', select ' + (b.selectExternal || 0) + ')' +
+            (raw.insertions ? '; page raw canary ' + raw.insertions : '') +
+            '; ' + formatTimeline('canary', canaryInfo) +
+            '; ' + formatTimeline('select', selectInfo) +
+            '; select idx ' + preIdx + ' ("' + preVal + '") → ' + finalIdx + ' ("' + finalVal + '")' +
+            '; change=' + change;
+          if (!external && raw.insertions) {
+            actual += '; no scenario probe was reinserted in this window, but the page raw canary was';
+          }
+          if (!external && !raw.insertions && phaseAEcho) {
+            actual += '; no scenario probe was reinserted in this window, but the counter was detected in Phase A (echo=' + phaseAEcho + ')';
+          }
+          return {
+            verdict: 'FAIL',
+            evidence: evidence,
+            note: 'The counter ran on a page where filtering is allowlisted or paused and mutated the live DOM: the rule-free canary and/or the detached placeholder were reinserted and the selection reset without a change event. This is the #3686 signature.',
+            failure: ctx.fail('A01/COUNTER_ON_UNFILTERED_PAGE',
+              '0 external reinsertions; select stays at idx 2 ("c") with change=0',
+              actual,
+              {
+                selector: '.csshc-canary-raw',
+                element: b.canaryElement || 'div.csshc-canary-raw',
+                rule: 'none — the canary has no rule',
+                phase: 'B',
+                baseline: 'Phase A: placeholder removed, A–D appended, C selected; reinserted → idx ' +
+                  (a.during ? a.during.index : '?') + ', removed → idx ' +
+                  (a.after ? a.after.index : '?') + ' (page-owned, no counter)',
+                detail: 'control display=' + display +
+                  '; boot canary insertions=' + (raw.insertions || 0) +
+                  '; phaseA echo=' + phaseAEcho +
+                  '; scenario external=' + external +
+                  '; ' + formatTimeline('canary', canaryInfo) +
+                  '; ' + formatTimeline('select', selectInfo) +
+                  '; select change=' + change
+              })
+          };
+        }
+
+        if (ctx.config.fileProtocol) {
+          return {
+            verdict: 'NOT DETECTED',
+            evidence: evidence,
+            note: 'file:// pages get no content script; this is the normal extension-absent result.'
+          };
+        }
+
+        return {
+          verdict: 'NO ACTIVITY',
+          evidence: evidence,
+          note: 'No counter activity was observed. The page cannot read the extension’s statistics setting, so this is expected silence (allowlisted origin, paused protection, or statistics off), not proof that the counter is off or on.'
+        };
+      }
+    }
+  ]);
+
+})();
+</script>
+
+</body>
+</html>

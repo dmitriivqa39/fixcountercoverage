@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CssHitsCounter lab — hub and detection suite</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/lab.css?v=11">
+<link rel="stylesheet" href="assets/lab.css?v=13">
 </head>
 <body data-lab-page="index">
 
@@ -224,7 +224,7 @@
     </details>
     <p class="sub">
       The overall verdict is FAIL if any page FAILs, INCONCLUSIVE if there is no data or the
-      hub canary is off, PARTIAL if a page is missing or not PASS, and PASS only when all seven
+      hub canary is off, PARTIAL if a page is missing or not PASS, and PASS only when all eight
       pages are PASS.
     </p>
     <p class="note info">
@@ -265,6 +265,11 @@
         <span class="page-title">P7 hypotheses</span>
         <span class="page-meta">SPA routes, contenteditable, selection, scroll-snap, fullscreen, IO, RO, aria-live</span>
         <span class="page-ids">H-SPA1, H-SPA2, H30, H9, H10, H26, H33, H32b, H34, H-IME · ~13 s</span>
+      </a>
+      <a class="page-link" href="csshits-allowlist.html">
+        <span class="page-title">Allowlist / pause protection</span>
+        <span class="page-meta">Control rule, rule-free canary, placeholder select reset, #3686</span>
+        <span class="page-ids">A01 · ~5 s</span>
       </a>
       <a class="page-link" href="csshits-frame.html">
         <span class="page-title">Frame child page</span>
@@ -308,7 +313,7 @@
 
 </div>
 
-<script src="assets/lab.js?v=11"></script>
+<script src="assets/lab.js?v=13"></script>
 <script>
   // The hub page's single inline registration script: wire hub-only UI. The E
   // suite definitions live in the shared harness, which registers them only

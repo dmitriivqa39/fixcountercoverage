@@ -116,6 +116,11 @@
         '##.csshc-route-opt', '##.csshc-ce-edit', '##.csshc-sel',
         '##.csshc-slide', '##.csshc-fs', '##.csshc-sentinel', '##.csshc-ro'
       ]
+    },
+    {
+      id: 'allowlist', file: 'csshits-allowlist.html', title: 'Allowlist / pause protection',
+      area: 'Guard', ids: 'A01', runtime: '~5 s',
+      rules: ['##.csshc-ctl']
     }
   ];
 
@@ -1411,7 +1416,7 @@
   function badgeClass(verdict) {
     if (verdict === 'PASS') { return 'ok'; }
     if (verdict === 'FAIL') { return 'err'; }
-    if (verdict === 'NEEDS-RULE' || verdict === 'VERIFY') { return 'warn'; }
+    if (verdict === 'NEEDS-RULE' || verdict === 'VERIFY' || verdict === 'SETUP') { return 'warn'; }
     return 'off';
   }
 
@@ -1422,6 +1427,7 @@
       rule: (lc.rule || []).map(function (rule) { return host + rule; }),
       element: lc.element || '',
       count: lc.count,
+      pageObservable: lc.pageObservable !== false,
       scope: lc.scope || null,
       frame: lc.frame || null,
       note: lc.note || ''
@@ -1889,7 +1895,7 @@
   function countVerdicts(list) {
     var counts = {
       total: list.length, pass: 0, fail: 0, notDetected: 0, skip: 0,
-      needsRule: 0, verify: 0, info: 0
+      needsRule: 0, setup: 0, verify: 0, info: 0
     };
     for (var i = 0; i < list.length; i++) {
       switch (list[i].verdict) {
@@ -1898,7 +1904,11 @@
         case 'NOT DETECTED': counts.notDetected++; break;
         case 'SKIP': counts.skip++; break;
         case 'NEEDS-RULE': counts.needsRule++; break;
+        case 'SETUP': counts.setup++; break;
         case 'VERIFY': counts.verify++; break;
+        // NO ACTIVITY is an observation: it is counted with INFO and can never
+        // be PASS. It still blocks a page PASS because silence is not proof.
+        case 'NO ACTIVITY': counts.info++; break;
         case 'INFO': counts.info++; break;
         default: break;
       }
@@ -1920,7 +1930,7 @@
         text: 'INCONCLUSIVE — the counter was not detected; results are page-side proxies only.'
       };
     }
-    var blocking = ['NOT DETECTED', 'SKIP', 'NEEDS-RULE', 'VERIFY', 'STOPPED', 'PENDING', 'RUNNING'];
+    var blocking = ['NOT DETECTED', 'SKIP', 'NEEDS-RULE', 'SETUP', 'NO ACTIVITY', 'VERIFY', 'STOPPED', 'PENDING', 'RUNNING'];
     for (i = 0; i < list.length; i++) {
       if (blocking.indexOf(list[i].verdict) !== -1) {
         return {
@@ -1943,7 +1953,7 @@
   function countsText(counts) {
     return counts.total + ' total · ' + counts.pass + ' pass · ' + counts.fail + ' fail · ' +
       counts.notDetected + ' not detected · ' + counts.needsRule + ' needs rule · ' +
-      counts.verify + ' verify · ' + counts.skip + ' skip · ' +
+      (counts.setup || 0) + ' setup · ' + counts.verify + ' verify · ' + counts.skip + ' skip · ' +
       counts.info + ' info';
   }
 
@@ -2272,7 +2282,7 @@
         };
       }
     }
-    return { verdict: 'PASS', text: 'PASS — all seven pages passed.' };
+    return { verdict: 'PASS', text: 'PASS — all eight pages passed.' };
   }
 
   function combinedExport() {
