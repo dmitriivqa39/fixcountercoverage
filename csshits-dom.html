@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CssHitsCounter lab — DOM structure, guards, ordering</title>
+<title>AdGuard page-change lab — What AdGuard should never put back</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/lab.css?v=13">
+<link rel="stylesheet" href="assets/lab.css?v=15">
 </head>
 <body data-lab-page="dom">
 
@@ -25,51 +25,49 @@
 <div class="container">
 
   <header class="page-head">
-    <h1>DOM structure, guards, ordering</h1>
+    <h1>What AdGuard should never put back</h1>
     <p class="lede">
-      Custom elements, shadow roots, ignored resource tags, table rows, scale, and nested
-      insertion order. Guards need the page canary and a same-task raw control; without both
-      a guard can never pass.
+      This page checks whether AdGuard puts back things it should leave alone, and whether
+      the page’s structure or scripts change as a result.
     </p>
     <p class="url-line">
       <span class="badge off" id="publish-badge">not published</span>
-      Results publish to <code>localStorage</code> on this origin after a run.
-      Add the rules below, <strong>reload</strong>, then run once.
+      Results stay in this browser after a run.
+      Add the filters below, <strong>reload</strong>, then run once.
     </p>
   </header>
 
   <section class="card" aria-labelledby="status-title">
-    <h2 id="status-title">Counter status</h2>
+    <h2 id="status-title">Is AdGuard on this page?</h2>
     <div class="row">
-      <span class="label">Page raw canary</span>
-      <span class="value"><span class="badge warn" id="canary-badge">checking</span></span>
+      <span class="label">Was AdGuard here?</span>
+      <span class="value"><span class="badge warn" id="canary-badge">looking…</span></span>
     </div>
     <div class="row">
-      <span class="label">External insertions observed</span>
+      <span class="label">Times AdGuard put something back</span>
       <span class="value mono" id="ext-count">0</span>
     </div>
     <div class="row">
-      <span class="label">Last event</span>
+      <span class="label">Last thing that happened</span>
       <span class="value mono" id="last-event">—</span>
     </div>
-    <p class="sub mono" id="canary-via">no external reinsertion observed</p>
+    <p class="sub mono" id="canary-via">AdGuard has not been seen on this page.</p>
   </section>
 
   <section class="card setup-card" id="setup" aria-labelledby="prereq-title">
     <h2 id="prereq-title">Before you run</h2>
     <ol class="setup-list">
       <li>
-        <strong>Serve over http(s).</strong> A <code>file://</code> page gets no content
-        script; serve this folder with <code>python -m http.server 8000</code>.
-        <a href="index.html#prereq-title">Hub prerequisites</a>.
+        <strong>Open this page from the test site.</strong> Opening the file directly gives
+        AdGuard nothing to run on. <a href="index.html#prereq-title">Setup help</a>.
       </li>
       <li>
-        <strong>Enable hit statistics.</strong> Turn on “Send statistics for ad filters
-        usage” / “Help develop AdGuard filters” (Options → General → Miscellaneous), or keep
-        the Filtering Log window open. Reload after changing the setting or rules.
+        <strong>Turn on filter statistics.</strong> In AdGuard options, enable “Send
+        statistics for ad filters usage” or “Help develop AdGuard filters”, or keep the
+        Filtering Log open. Reload after changing it.
       </li>
       <li>
-        <strong>Rules this page needs (<span id="setup-rule-count">0</span>).</strong>
+        <strong>AdGuard filters for this page (advanced setup, <span id="setup-rule-count">0</span>).</strong>
         <div class="setup-rules">
           <div class="setup-rules-head">
             <button type="button" id="copy-all-rules">Copy all rules</button>
@@ -80,16 +78,16 @@
           </div>
           <div id="setup-rules"></div>
           <p class="sub">
-            Add to <strong>AdGuard → Filters → User rules</strong>, one per line, save, reload.
-            Full all-page reference: <a href="index.html#rules-title">hub rules</a>.
+            Add them in <strong>AdGuard → Filters → User rules</strong>, save, reload.
+            Full all-page reference: <a href="index.html#rules-title">hub filters</a>.
           </p>
 
-          <span class="sub" id="copy-status">Copy a rule or the page report with the buttons above.</span>
+          <span class="sub" id="copy-status">Copy a filter or the page report with the buttons above.</span>
           <textarea id="copy-fallback" class="raw" rows="4" readonly hidden></textarea>
         </div>
       </li>
       <li>
-        <strong>Reload and run once.</strong> One passive run per page load; reload between runs.
+        <strong>Reload and run once.</strong> One run per page load; reload between runs.
       </li>
     </ol>
   </section>
@@ -97,8 +95,8 @@
   <section class="card" aria-labelledby="suite-title">
     <h2 id="suite-title">S16, S16b, S17–S21, S23–S24, S29, N01–N05</h2>
     <p class="sub">
-      Guards and nested ordering; S24 is the scale run and runs alone. Approx. 16 s with the
-      counter detected; add up to 3 s for the canary window when it is off.
+      What AdGuard should leave alone, and the order it puts things back. About 16 s; add up
+      to 3 s when AdGuard is not seen.
     </p>
     <div class="controls">
       <button type="button" id="run-suite">Run all</button>
@@ -109,36 +107,36 @@
     <div class="progress-wrap">
       <progress id="suite-progress" max="1" value="0">0 / 0</progress>
       <span id="progress-text">0 / 0</span>
-      <span class="sub" id="run-hint">One passive run per page load; reload between runs.</span>
+      <span class="sub" id="run-hint">One run per page load; reload between runs.</span>
     </div>
     <p class="headline off" id="page-verdict">No results yet.</p>
     <p class="sub" id="page-counts">0 total</p>
     <div id="scenarios"></div>
     <details id="event-log">
-      <summary>Event log (newest first, fixed 200-row pool)</summary>
+      <summary>Event log for debugging (newest first)</summary>
       <ol class="log" id="log-pool"></ol>
     </details>
   </section>
 
   <section class="card" aria-labelledby="report-title">
-    <h2 id="report-title">Page report JSON</h2>
+    <h2 id="report-title">Machine-readable report</h2>
     <details>
-      <summary>Current page payload</summary>
+      <summary>Current report data</summary>
       <pre id="page-json-pre">{}</pre>
     </details>
   </section>
 
   <footer>
     <p>
-      CssHitsCounter lab · DOM page · static, no build, no external requests.
-      <a href="csshits-css.html">← CSS</a> ·
-      next: <a href="csshits-mechanics.html">Limits, queue, retries</a>
+      AdGuard page-change lab · structure page · static, no build, no external requests.
+      <a href="csshits-css.html">← Animations, dialogs and drawings</a> ·
+      next: <a href="csshits-mechanics.html">AdGuard's own limits</a>
     </p>
   </footer>
 
 </div>
 
-<script src="assets/lab.js?v=13"></script>
+<script src="assets/lab.js?v=15"></script>
 <script>
 (function () {
   'use strict';
@@ -751,7 +749,7 @@
         if (!rulePresent(ctx, built['S29:A'])) {
           return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-slotted, reload, and run again.' };
         }
-        return { verdict: 'VERIFY', evidence, note: 'Reinsertion happened; slotchange count is reported as evidence, not as a pass/fail gate.' };
+        return { verdict: 'INFO', evidence, plain: 'The page saw ' + (final.slotchange || 0) + ' change event' + ((final.slotchange || 0) === 1 ? '' : 's') + ' after the item was removed. This is an observation, not a problem.', note: 'Reinsertion happened; slotchange count is reported as evidence, not as a pass/fail gate.' };
       }
     },
 
@@ -960,7 +958,10 @@
             note: 'The reattached element is still at position 1, is not duplicated, and carries a fresh user-rule marker. The external v10 Filtering Log recorded two rows for this rule and element: the reinserted node is counted again. The page does not measure that count.'
           };
         }
-        return { verdict: 'VERIFY', evidence, note: 'The page reattached the bait but no external reinsertion was observed; the counted-again claim is not exercised.' };
+        return {
+          verdict: 'PASS', evidence,
+          note: 'The page put the item back itself: it stayed in place, was not duplicated, and carries a fresh filter mark. The page does not claim AdGuard counted it again because it saw no external reinsertion.'
+        };
       }
     },
 

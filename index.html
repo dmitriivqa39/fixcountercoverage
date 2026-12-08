@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CssHitsCounter lab — hub and detection suite</title>
+<title>AdGuard page-change lab — hub and detection suite</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/lab.css?v=13">
+<link rel="stylesheet" href="assets/lab.css?v=15">
 </head>
 <body data-lab-page="index">
 
@@ -25,11 +25,11 @@
 <div class="container">
 
   <header class="page-head">
-    <h1>CssHitsCounter lab</h1>
+    <h1>AdGuard page-change lab</h1>
     <p class="lede">
-      A passive test site for AdGuard's CSS hits counter. It proves whether the counter is
-      running, records what the counter's temporary re-insertion of removed nodes does to
-      page state, and refuses to call anything PASS without a detected counter.
+      This site checks what AdGuard does when it counts filter use: whether it changes the
+      page behind the visitor’s back. A check is called fine only when AdGuard was actually
+      seen on the page.
     </p>
     <p class="url-line">
       Published: <code>https://dmitriivqa39.github.io/fixcountercoverage/</code><br>
@@ -40,32 +40,30 @@
   <section class="card" aria-labelledby="what-title">
     <h2 id="what-title">What this is</h2>
     <p>
-      The counter is installed by AdGuard to count CSS filter hits. To count an element that
-      the page removed, the content script re-inserts it into its old position for a moment.
-      That is the behaviour under test: the temporary reinsertion is real DOM work, and this
-      lab reports what it changed.
+      AdGuard sometimes puts back an item a page removed, counts how often a filter matched,
+      and removes the item again. This site checks whether that changes anything a visitor
+      sees or does: a chosen value, focus, typed text, animations, dialogs, or a page that
+      was paused or put in the exceptions list.
     </p>
     <p>
-      The probe is <strong>synchronous</strong>: the counter inserts every probe, reads
-      computed style, and removes them again in one task. The page never paints the probe and
-      page observers run after the removal, so transient CSS, animation, focus, or observer
-      effects are usually unreadable. Native-filtered baits are additionally
-      <code>display:none</code> while probed, so a visual effect on a filtered bait is not
-      expected.
+      Each page runs its checks once after it loads. A check is called fine only when AdGuard
+      was actually seen on that page. Silence is never treated as proof that AdGuard is off.
     </p>
-    <p>
-      This harness uses two phases. <strong>Phase A</strong> is the browser baseline: the page
-      detaches and re-inserts its own bait in one task, then snapshots it. Phase A exists so
-      that pure browser semantics are never blamed on AdGuard. <strong>Phase B</strong> is the
-      measured run: the page only detaches the bait, waits the full window, and records any
-      reinsertion. The verdict is based on Phase B, with Phase A shown as evidence.
-    </p>
-    <p>
-      Detection comes from an ownership ledger: the counter is detected only when a node the
-      page removed appears in <code>addedNodes</code> and the page did not put it there. A page
-      CSS marker or a page-owned <code>--adguard-hit</code> value is never accepted as proof
-      that the counter is on.
-    </p>
+  </section>
+
+  <section class="card" aria-labelledby="legend-title">
+    <h2 id="legend-title">What the labels mean</h2>
+    <ul class="legend-list">
+      <li><strong>PASS — checked and fine.</strong> The check ran automatically and matched.</li>
+      <li><strong>FAIL — checked and broken.</strong> The check ran and the page saw the damage; the card says what happened.</li>
+      <li><strong>NOT DETECTED — AdGuard did not run here,</strong> so nothing was checked.</li>
+      <li><strong>SETUP — this scenario is not set up yet</strong> (filters not pasted, page not paused or excepted); nothing is judged.</li>
+      <li><strong>NO ACTIVITY — AdGuard did not run.</strong> Good if you set it up that way, but not proof that the feature was on.</li>
+      <li><strong>INFO — just an observation,</strong> not a verdict.</li>
+      <li><strong>SKIP — this check cannot run in this context</strong> (for example a local file).</li>
+      <li><strong>NEEDS-RULE — the AdGuard filter this check needs is missing.</strong> Add it, reload, and run again.</li>
+      <li><strong>PENDING / RUNNING / STOPPED — no finished result.</strong></li>
+    </ul>
   </section>
 
   <section class="card" id="setup" aria-labelledby="prereq-title">
@@ -86,26 +84,24 @@
         the lab; the counter is created while the log is open.
       </li>
       <li>
-        <strong>Reload this page after changing the setting or the user rules.</strong> The
-        counter is created at document start; a live page is not updated.
+        <strong>Reload this page after changing the setting or the filters.</strong> AdGuard
+        starts its work when the page loads; a page that is already open is not updated.
       </li>
       <li>
-        MV3 builds disable statistics on allowlisted sites; MV2 builds do not. If the badge
-        says <em>not detected</em>, check the allowlist first.
+        Some AdGuard builds turn statistics off on pages in the exceptions list. If AdGuard
+        is not seen, check that list first.
       </li>
       <li>
-        Only <code>http(s)</code> pages are injected. <code>file://</code> gets the banner
-        and no content script.
+        Open this page over the web. A local file gives AdGuard nothing to run on.
       </li>
       <li>
-        <strong>One passive run per page load.</strong> A second run is contaminated by the
-        counter's sticky marker state, its hit dedupe, and the 30 s collector window. Reload
-        between runs.
+        <strong>One run per page load.</strong> Reload before running again; a second run on
+        the same load gives unreliable numbers.
       </li>
     </ul>
 
     <div class="setup-rules" id="setup-e-rules">
-      <h3>Rules for the E suite (<span id="setup-rule-count">0</span>)</h3>
+      <h3>AdGuard filters for the E suite (advanced setup, <span id="setup-rule-count">0</span>)</h3>
       <div class="setup-rules-head">
         <button type="button" id="copy-all-rules">Copy all rules</button>
         <span class="sub">
@@ -115,45 +111,44 @@
       </div>
       <div id="setup-rules"></div>
       <p class="sub">
-        Add to <strong>AdGuard → Filters → User rules</strong>, one per line, save, reload.
-        Full all-page reference: <a href="#rules-title">below</a>. Never add
-        <code>HOST##body</code>.
+        Add them in <strong>AdGuard → Filters → User rules</strong>, save, reload.
+        Full list: <a href="#rules-title">below</a>. Never add a filter for the page body;
+        it would hide the whole page.
       </p>
     </div>
   </section>
 
   <section class="card" aria-labelledby="status-title">
-    <h2 id="status-title">Counter status</h2>
+    <h2 id="status-title">Is AdGuard on this page?</h2>
     <div class="row">
-      <span class="label">Page raw canary</span>
-      <span class="value"><span class="badge warn" id="canary-badge">checking</span></span>
+      <span class="label">Was AdGuard here?</span>
+      <span class="value"><span class="badge warn" id="canary-badge">looking…</span></span>
     </div>
     <div class="row">
-      <span class="label">Detection detail</span>
-      <span class="value mono" id="canary-via">no external reinsertion observed</span>
+      <span class="label">How AdGuard was seen</span>
+      <span class="value mono" id="canary-via">AdGuard has not been seen on this page.</span>
     </div>
     <div class="row">
-      <span class="label">External insertions observed</span>
+      <span class="label">Times AdGuard put something back</span>
       <span class="value mono" id="ext-count">0</span>
     </div>
     <div class="row">
-      <span class="label">Last event</span>
+      <span class="label">Last thing that happened</span>
       <span class="value mono" id="last-event">—</span>
     </div>
     <div class="controls">
-      <button class="ghost" type="button" id="canary-recheck">Recheck canary</button>
+      <button class="ghost" type="button" id="canary-recheck">Check AdGuard again</button>
     </div>
     <p class="sub">
-      The raw canary is a plain <code>div</code> hidden by page CSS with no AdGuard rule. It is
-      inserted at boot and removed once after 60 ms. Any external reinsertion of it means the
-      counter is running. Recheck only re-tests the canary; it never changes earlier results.
+      This check looks for AdGuard on this page. The button only repeats that check; it never
+      changes earlier results.
     </p>
   </section>
 
   <section class="card" aria-labelledby="suite-title">
     <h2 id="suite-title">E01–E13 passive suite</h2>
     <p class="sub">
-      Detection, positive markers, marker semantics, and the ExtendedCss path. Approx. 8 s.
+      Does AdGuard run, does a filter work, and can the page see the result? Approx. 8 s.
       Runs at most once per page load.
     </p>
     <div class="controls">
@@ -164,15 +159,15 @@
     <div class="progress-wrap">
       <progress id="suite-progress" max="1" value="0">0 / 0</progress>
       <span id="progress-text">0 / 0</span>
-      <span class="sub" id="run-hint">One passive run per page load; reload between runs.</span>
+      <span class="sub" id="run-hint">One run per page load; reload between runs.</span>
     </div>
     <p class="headline off" id="page-verdict">No results yet.</p>
-    <p class="sub" id="page-counts">0 total</p>
+    <p class="sub" id="page-counts">0 checks</p>
 
     <div id="scenarios"></div>
 
     <details id="event-log">
-      <summary>Event log (newest first, fixed 200-row pool)</summary>
+      <summary>Event log for debugging (newest first)</summary>
       <ol class="log" id="log-pool"></ol>
     </details>
   </section>
@@ -190,9 +185,9 @@
             <th>Page</th>
             <th>Area</th>
             <th>Last run</th>
-            <th>Counter</th>
-            <th>Verdict</th>
-            <th>Results</th>
+            <th>AdGuard seen?</th>
+            <th>Result</th>
+            <th>What happened</th>
             <th>Link</th>
           </tr>
         </thead>
@@ -223,13 +218,14 @@
       <pre id="hub-json-pre">{}</pre>
     </details>
     <p class="sub">
-      The overall verdict is FAIL if any page FAILs, INCONCLUSIVE if there is no data or the
-      hub canary is off, PARTIAL if a page is missing or not PASS, and PASS only when all eight
-      pages are PASS.
+      The overall result is <strong>broken</strong> if any page found a problem. It is
+      <strong>unknown</strong> if no page has results or AdGuard was not seen on the hub
+      page. It is <strong>partial</strong> if a page has not been run or has checks that are
+      not set up. It is <strong>fine</strong> only when all eight pages matched.
     </p>
     <p class="note info">
-      An overall PASS is rare by design: some cards are VERIFY/SKIP (S29, S30, H26) and a
-      NEEDS-RULE card remains until the complete rule set is added.
+      An overall “fine” is rare by design: some checks are only observations, and a check
+      stays “not set up” until its AdGuard filter is added.
     </p>
   </section>
 
@@ -237,83 +233,76 @@
     <h2 id="pages-title">All pages</h2>
     <div class="grid">
       <a class="page-link" href="csshits-forms.html">
-        <span class="page-title">Forms, selection, focus</span>
-        <span class="page-meta">Selects, radios, checkboxes, autofocus, text inputs, textarea</span>
+        <span class="page-title">Dropdowns, choices and typing</span>
+        <span class="page-meta">Dropdowns, choices, focus and text fields</span>
         <span class="page-ids">S01–S08, S27, S28, S31 · ~16 s</span>
       </a>
       <a class="page-link" href="csshits-css.html">
-        <span class="page-title">CSS side effects and top layer</span>
-        <span class="page-meta">@starting-style, :has, counters, animations, dialog, popover, canvas</span>
+        <span class="page-title">Animations, dialogs and drawings</span>
+        <span class="page-meta">Animations, dialogs, pop-up cards and drawings</span>
         <span class="page-ids">S10–S15, S22, S30 · ~11 s</span>
       </a>
       <a class="page-link" href="csshits-dom.html">
-        <span class="page-title">DOM structure, guards, ordering</span>
-        <span class="page-meta">Custom elements, shadow DOM, ignored tags, 500-cap ordering, script subtrees</span>
+        <span class="page-title">What AdGuard should never put back</span>
+        <span class="page-meta">What AdGuard should never put back</span>
         <span class="page-ids">S16, S16b, S17–S24, S29, N01–N05 · ~16 s</span>
       </a>
       <a class="page-link" href="csshits-mechanics.html">
-        <span class="page-title">Limits, queue, retries</span>
-        <span class="page-meta">Retry stop, 500-probe cap, batching, 30 s collector timeout, restricted subtrees</span>
+        <span class="page-title">AdGuard's own limits</span>
+        <span class="page-meta">How often AdGuard retries, how many it handles, when it stops</span>
         <span class="page-ids">M01–M06 · ~40 s</span>
       </a>
       <a class="page-link" href="csshits-frames.html">
-        <span class="page-title">Frames and per-frame counting</span>
-        <span class="page-meta">Same-origin child, srcdoc, about:blank, frame attribution, independent canary</span>
+        <span class="page-title">Pages inside pages</span>
+        <span class="page-meta">Pages inside pages</span>
         <span class="page-ids">F01–F05 · ~9 s</span>
       </a>
       <a class="page-link" href="csshits-modern.html">
-        <span class="page-title">P7 hypotheses</span>
-        <span class="page-meta">SPA routes, contenteditable, selection, scroll-snap, fullscreen, IO, RO, aria-live</span>
+        <span class="page-title">Pages that update themselves</span>
+        <span class="page-meta">Navigation, typing, scrolling and full screen</span>
         <span class="page-ids">H-SPA1, H-SPA2, H30, H9, H10, H26, H33, H32b, H34, H-IME · ~13 s</span>
       </a>
       <a class="page-link" href="csshits-allowlist.html">
-        <span class="page-title">Allowlist / pause protection</span>
-        <span class="page-meta">Control rule, rule-free canary, placeholder select reset, #3686</span>
+        <span class="page-title">Paused or excepted pages</span>
+        <span class="page-meta">Paused and excepted pages must be left alone</span>
         <span class="page-ids">A01 · ~5 s</span>
       </a>
       <a class="page-link" href="csshits-frame.html">
-        <span class="page-title">Frame child page</span>
-        <span class="page-meta">Fixture host used by F01/F05; inert when opened directly</span>
-        <span class="page-ids">frame helper · no suite</span>
+        <span class="page-title">Helper page</span>
+        <span class="page-meta">Used by the frame checks; does nothing when opened directly</span>
+        <span class="page-ids">helper · no suite</span>
       </a>
     </div>
   </section>
 
   <section class="card" aria-labelledby="rules-title">
-    <h2 id="rules-title">Filter rules reference</h2>
+    <h2 id="rules-title">AdGuard filters reference (advanced)</h2>
     <p>
-      Add rules to <strong>AdGuard → Filters → User rules</strong>, one per line, save, then
-      reload the page. <code>HOST</code> below is this page's hostname:
-      <code id="rule-host">localhost</code>. On the published site use
-      <code>dmitriivqa39.github.io</code>; locally <code>localhost</code> (without the port).
-      The Copy buttons emit the real hostname.
+      Add filters in <strong>AdGuard → Filters → User rules</strong>, one per line, save, then
+      reload the page. The Copy buttons fill in the real hostname for you.
     </p>
     <p class="note">
-      <strong>Do not add <code>HOST##body</code> (the M06 rule).</strong>
-      <code>body</code> and <code>html</code> are in the counter's ignored-tag list, so such a
-      rule would never be reinserted, and hiding the body would break the page.
+      <strong>Never add a filter for the page body.</strong> It would hide the whole page and
+      AdGuard would never put the body back.
     </p>
     <p class="sub">
-      The canary works without any rule. Adding <code>HOST##.csshc-canary</code> is still
-      recommended on this page: it proves the filtered path as well. Do not add that rule to
-      other pages, because an early filtered hit sets the page-global marker-styles flag and
-      masks their retry measurements.
+      The hub is checked without any filter. Adding the hub filter is still useful: it proves
+      that a matched filter works as well. Do not add that filter to other pages; it can hide
+      their measurements.
     </p>
     <div id="rules-groups"></div>
   </section>
 
   <footer>
     <p>
-      CssHitsCounter lab · static, no build, no external requests. Counter semantics follow
-      <code>css-hits-counter.ts</code> and <code>pending-probes-collector.ts</code> from
-      tswebextension 7.0.1. Results are evidence, not a substitute for the AdGuard Filtering
-      Log.
+      AdGuard page-change lab · static, no build, no external requests. Results are evidence,
+      not a substitute for the AdGuard Filtering Log.
     </p>
   </footer>
 
 </div>
 
-<script src="assets/lab.js?v=13"></script>
+<script src="assets/lab.js?v=15"></script>
 <script>
   // The hub page's single inline registration script: wire hub-only UI. The E
   // suite definitions live in the shared harness, which registers them only

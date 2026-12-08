@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CssHitsCounter lab — P7 hypotheses</title>
+<title>AdGuard page-change lab — Pages that update themselves</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/lab.css?v=13">
+<link rel="stylesheet" href="assets/lab.css?v=15">
 </head>
 <body data-lab-page="modern">
 
@@ -25,51 +25,49 @@
 <div class="container">
 
   <header class="page-head">
-    <h1>P7 hypotheses</h1>
+    <h1>Pages that update themselves</h1>
     <p class="lede">
-      SPA route removals, contenteditable, selection, scroll, fullscreen, IntersectionObserver,
-      ResizeObserver, aria-live and IME. Real synchronous and persistent state only; H26 is
-      post-run interactive because fullscreen needs a click.
+      This page checks whether pages that update themselves — navigation, typing, scrolling
+      or full screen — lose the visitor’s place or input.
     </p>
     <p class="url-line">
       <span class="badge off" id="publish-badge">not published</span>
-      Results publish to <code>localStorage</code> on this origin after a run.
+      Results stay in this browser after a run.
       Add this page's rules, <strong>reload</strong>, then run once.
     </p>
   </header>
 
   <section class="card" aria-labelledby="status-title">
-    <h2 id="status-title">Counter status</h2>
+    <h2 id="status-title">Is AdGuard on this page?</h2>
     <div class="row">
-      <span class="label">Page raw canary</span>
-      <span class="value"><span class="badge warn" id="canary-badge">checking</span></span>
+      <span class="label">Was AdGuard here?</span>
+      <span class="value"><span class="badge warn" id="canary-badge">looking…</span></span>
     </div>
     <div class="row">
-      <span class="label">External insertions observed</span>
+      <span class="label">Times AdGuard put something back</span>
       <span class="value mono" id="ext-count">0</span>
     </div>
     <div class="row">
-      <span class="label">Last event</span>
+      <span class="label">Last thing that happened</span>
       <span class="value mono" id="last-event">—</span>
     </div>
-    <p class="sub mono" id="canary-via">no external reinsertion observed</p>
+    <p class="sub mono" id="canary-via">AdGuard has not been seen on this page.</p>
   </section>
 
   <section class="card setup-card" id="setup" aria-labelledby="prereq-title">
     <h2 id="prereq-title">Before you run</h2>
     <ol class="setup-list">
       <li>
-        <strong>Serve over http(s).</strong> A <code>file://</code> page gets no content
-        script; serve this folder with <code>python -m http.server 8000</code>.
-        <a href="index.html#prereq-title">Hub prerequisites</a>.
+        <strong>Open this page from the test site.</strong> Opening the file directly gives
+        AdGuard nothing to run on. <a href="index.html#prereq-title">Setup help</a>.
       </li>
       <li>
-        <strong>Enable hit statistics.</strong> Turn on “Send statistics for ad filters
-        usage” / “Help develop AdGuard filters” (Options → General → Miscellaneous), or keep
-        the Filtering Log window open. Reload after changing the setting or rules.
+        <strong>Turn on filter statistics.</strong> In AdGuard options, enable “Send
+        statistics for ad filters usage” or “Help develop AdGuard filters”, or keep the
+        Filtering Log open. Reload after changing it.
       </li>
       <li>
-        <strong>Rules this page needs (<span id="setup-rule-count">0</span>).</strong>
+        <strong>AdGuard filters for this page (advanced setup, <span id="setup-rule-count">0</span>).</strong>
         <div class="setup-rules">
           <div class="setup-rules-head">
             <button type="button" id="copy-all-rules">Copy all rules</button>
@@ -80,16 +78,16 @@
           </div>
           <div id="setup-rules"></div>
           <p class="sub">
-            Add to <strong>AdGuard → Filters → User rules</strong>, one per line, save, reload.
-            Full all-page reference: <a href="index.html#rules-title">hub rules</a>.
+            Add them in <strong>AdGuard → Filters → User rules</strong>, save, reload.
+            Full all-page reference: <a href="index.html#rules-title">hub filters</a>.
           </p>
 
-          <span class="sub" id="copy-status">Copy a rule or the page report with the buttons above.</span>
+          <span class="sub" id="copy-status">Copy a filter or the page report with the buttons above.</span>
           <textarea id="copy-fallback" class="raw" rows="4" readonly hidden></textarea>
         </div>
       </li>
       <li>
-        <strong>Reload and run once.</strong> One passive run per page load; reload between runs.
+        <strong>Reload and run once.</strong> One run per page load; reload between runs.
       </li>
     </ol>
   </section>
@@ -109,35 +107,35 @@
     <div class="progress-wrap">
       <progress id="suite-progress" max="1" value="0">0 / 0</progress>
       <span id="progress-text">0 / 0</span>
-      <span class="sub" id="run-hint">One passive run per page load; reload between runs.</span>
+      <span class="sub" id="run-hint">One run per page load; reload between runs.</span>
     </div>
     <p class="headline off" id="page-verdict">No results yet.</p>
     <p class="sub" id="page-counts">0 total</p>
     <div id="scenarios"></div>
     <details id="event-log">
-      <summary>Event log (newest first, fixed 200-row pool)</summary>
+      <summary>Event log for debugging (newest first)</summary>
       <ol class="log" id="log-pool"></ol>
     </details>
   </section>
 
   <section class="card" aria-labelledby="report-title">
-    <h2 id="report-title">Page report JSON</h2>
+    <h2 id="report-title">Machine-readable report</h2>
     <details>
-      <summary>Current page payload</summary>
+      <summary>Current report data</summary>
       <pre id="page-json-pre">{}</pre>
     </details>
   </section>
 
   <footer>
     <p>
-      CssHitsCounter lab · modern page · static, no build, no external requests.
-      <a href="csshits-frames.html">← Frames</a>
+      AdGuard page-change lab · updating page · static, no build, no external requests.
+      <a href="csshits-frames.html">← Pages inside pages</a>
     </p>
   </footer>
 
 </div>
 
-<script src="assets/lab.js?v=13"></script>
+<script src="assets/lab.js?v=15"></script>
 <script>
 (function () {
   'use strict';
@@ -283,7 +281,7 @@
         if (pre.index === final.index) {
           return { verdict: 'PASS', evidence, note: 'The route-selected B survived the probe window.' };
         }
-        return { verdict: 'VERIFY', evidence, note: 'Unexpected route selection sequence.' };
+        return { verdict: 'INFO', evidence, plain: 'The dropdown changed in a way this check does not recognise.', note: 'Unexpected route selection sequence.' };
       }
     },
 
@@ -730,7 +728,7 @@
       },
       verdict: function (fx) {
         var s = fx.phaseB.snapshot || {};
-        return { verdict: 'INFO', evidence: 'H34 text="' + (s.text || '') + '" delay=' + (s.elapsed || 0) + 'ms', note: 'aria-live is an observation; it is not asserted.' };
+        return { verdict: 'INFO', evidence: 'H34 text="' + (s.text || '') + '" delay=' + (s.elapsed || 0) + 'ms', plain: 'The screen-reader announcement read “' + (s.text || '') + '” and appeared after ' + ((s.elapsed || 0) / 1000).toFixed(1) + ' s. This is an observation, not a problem.', note: 'aria-live is an observation; it is not asserted.' };
       }
     },
 
@@ -758,7 +756,7 @@
       },
       verdict: function (fx) {
         var s = fx.phaseB.snapshot || {};
-        return { verdict: 'INFO', evidence: 'H-IME events=' + ((s.input || 0) + (s.change || 0)) + ' value="' + (s.value || '') + '"', note: 'Autofill/IME is an observation; it is not asserted.' };
+        return { verdict: 'INFO', evidence: 'H-IME events=' + ((s.input || 0) + (s.change || 0)) + ' value="' + (s.value || '') + '"', plain: 'The field saw ' + (s.input || 0) + ' typing event' + ((s.input || 0) === 1 ? '' : 's') + ' and ' + (s.change || 0) + ' change event' + ((s.change || 0) === 1 ? '' : 's') + ' while it held “' + (s.value || '') + '”. This is an observation, not a problem.', note: 'Autofill/IME is an observation; it is not asserted.' };
       }
     }
   ]);

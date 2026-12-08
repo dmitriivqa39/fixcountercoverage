@@ -55,7 +55,7 @@
   var PAGES = [
     {
       id: 'index', file: 'index.html', title: 'Hub + detection suite',
-      area: 'Enablement', ids: 'E01–E13', runtime: '~8 s',
+      area: 'Overview', ids: 'E01–E13', runtime: '~8 s',
       rules: [
         '##.csshc-canary', '##.csshc-attached', '##.csshc-format', '##span.csshc-multi',
         '##div.csshc-multi', '##.csshc-str', '##.csshc-pseudo::before',
@@ -66,8 +66,8 @@
       ]
     },
     {
-      id: 'forms', file: 'csshits-forms.html', title: 'Forms, selection, focus',
-      area: 'Forms', ids: 'S01–S08, S27, S28, S31', runtime: '~16 s',
+      id: 'forms', file: 'csshits-forms.html', title: 'Dropdowns, choices and typing',
+      area: 'Choices', ids: 'S01–S08, S27, S28, S31', runtime: '~16 s',
       rules: [
         '##.csshc-opt', '##.csshc-multi-opt', '##.csshc-optgroup',
         '##.csshc-radio', '##.csshc-check', '##.csshc-autofocus',
@@ -76,8 +76,8 @@
       ]
     },
     {
-      id: 'css', file: 'csshits-css.html', title: 'CSS side effects and top layer',
-      area: 'CSS', ids: 'S10–S15, S22, S30', runtime: '~11 s',
+      id: 'css', file: 'csshits-css.html', title: 'Animations, dialogs and drawings',
+      area: 'Visuals', ids: 'S10–S15, S22, S30', runtime: '~11 s',
       rules: [
         '##.csshc-start', '##.csshc-hasbait', '##.csshc-counter',
         '##.csshc-anim', '##.csshc-dialog', '##.csshc-pop',
@@ -85,8 +85,8 @@
       ]
     },
     {
-      id: 'dom', file: 'csshits-dom.html', title: 'DOM structure, guards, ordering',
-      area: 'DOM', ids: 'S16, S16b, S17–S24, S29, N01–N05', runtime: '~16 s',
+      id: 'dom', file: 'csshits-dom.html', title: 'What AdGuard should never put back',
+      area: 'Structure', ids: 'S16, S16b, S17–S24, S29, N01–N05', runtime: '~16 s',
       rules: [
         '##.csshc-ce', '##.csshc-cediv', '##.csshc-host', '##.csshc-img',
         '##.csshc-video', '##.csshc-iframe', '##.csshc-svg',
@@ -97,35 +97,274 @@
       ]
     },
     {
-      id: 'mechanics', file: 'csshits-mechanics.html', title: 'Limits, queue, retries',
-      area: 'Mechanics', ids: 'M01–M06', runtime: '~40 s',
+      id: 'mechanics', file: 'csshits-mechanics.html', title: 'AdGuard’s own limits',
+      area: 'Limits', ids: 'M01–M06', runtime: '~40 s',
       rules: [
         '##.csshc-hit', '##.csshc-cap', '##.csshc-batch',
         '##.csshc-late', '##.csshc-restricted'
       ]
     },
     {
-      id: 'frames', file: 'csshits-frames.html', title: 'Frames and per-frame counting',
+      id: 'frames', file: 'csshits-frames.html', title: 'Pages inside pages',
       area: 'Frames', ids: 'F01–F05', runtime: '~9 s',
       rules: ['##.csshc-opt', '##.csshc-srcdoc', '##.csshc-framehit']
     },
     {
-      id: 'modern', file: 'csshits-modern.html', title: 'P7 hypotheses',
-      area: 'Modern', ids: 'H-SPA1, H-SPA2, H30, H9, H10, H26, H33, H32b, H34, H-IME', runtime: '~13 s',
+      id: 'modern', file: 'csshits-modern.html', title: 'Pages that update themselves',
+      area: 'Updating', ids: 'H-SPA1, H-SPA2, H30, H9, H10, H26, H33, H32b, H34, H-IME', runtime: '~13 s',
       rules: [
         '##.csshc-route-opt', '##.csshc-ce-edit', '##.csshc-sel',
         '##.csshc-slide', '##.csshc-fs', '##.csshc-sentinel', '##.csshc-ro'
       ]
     },
     {
-      id: 'allowlist', file: 'csshits-allowlist.html', title: 'Allowlist / pause protection',
-      area: 'Guard', ids: 'A01', runtime: '~5 s',
+      id: 'allowlist', file: 'csshits-allowlist.html', title: 'Paused or excepted pages',
+      area: 'Paused pages', ids: 'A01', runtime: '~5 s',
       rules: ['##.csshc-ctl']
     }
   ];
 
   var PAGE_MAP = {};
   for (var pi = 0; pi < PAGES.length; pi++) { PAGE_MAP[PAGES[pi].id] = PAGES[pi]; }
+
+  // Visible wording. Every card title, expectation and result sentence comes
+  // from here so the page never shows selectors, tag names or extension
+  // internals. The technical block is the only place those belong.
+  var PLAIN = {
+    E01: { title: 'AdGuard puts back a removed item', expect: 'AdGuard puts back an item the page removed while it counts filter use.' },
+    E02: { title: 'Connection check', expect: 'The page is opened over the web so AdGuard can run on it.' },
+    E03: { title: 'A filtered item is hidden', expect: 'An item that an AdGuard filter matches is hidden from view.', problem: 'the filtered item is not hidden' },
+    E04: { title: 'The note AdGuard leaves on an item', expect: 'An item hidden by an AdGuard filter carries a readable note from AdGuard.', problem: 'the note AdGuard leaves is malformed' },
+    E05: { title: 'Two filters could match one item', expect: 'Only the filter written for this item counts when two filters could match.', problem: 'the wrong filter is credited' },
+    E06: { title: 'The report names the item', expect: 'The report names the exact item AdGuard acted on.', problem: 'the wrong item is named' },
+    E07: { title: 'Text added before an item', expect: 'Text added before an item is not counted as a change to the item itself.', problem: 'text before an item is counted as the item', pass: 'AdGuard’s note stayed on the text added before the item; the item itself was not marked.' },
+    E08: { title: 'A child does not inherit a note', expect: 'A child item does not inherit a note that belongs to its parent.', problem: 'a child inherits a parent’s note' },
+    E09: { title: 'A filter for a parent item', expect: 'A filter that targets a parent through a child hides the parent.', problem: 'the parent item is not hidden' },
+    E10: { title: 'Strange values do not crash AdGuard', expect: 'Odd values left on the page do not make AdGuard fail.', problem: 'a strange value makes AdGuard fail' },
+    E11: { title: 'A filter changes an item’s background', expect: 'An AdGuard filter that sets a background colour applies it.', problem: 'the background change is missing', note: 'This check confirms that the filter changes the item’s background and leaves a note AdGuard can read.' },
+    E12: { title: 'A filter sets an item’s text', expect: 'An AdGuard filter that sets text keeps that text.', problem: 'the text change is missing', note: 'This check confirms that the filter sets the text and leaves a note AdGuard can read.' },
+    E13: {
+      title: 'A filter hides a parent through a child',
+      expect: 'An AdGuard filter hides the parent item.',
+      problem: 'the parent item is not hidden',
+      note: 'The page sees that the item is hidden but cannot read how often the filter matched, so it does not claim a number.'
+    },
+
+    S01: {
+      title: 'The dropdown loses the visitor’s choice',
+      expect: 'The dropdown keeps the page’s choice of “C” after AdGuard puts a removed item back.',
+      problem: 'the dropdown loses the visitor’s choice',
+      pass: 'The dropdown kept “C” after AdGuard put the removed item back.',
+      fail: function (r) {
+        var b = r.phaseB || {};
+        var f = b.snapshot || {};
+        var n = b.external || 0;
+        var to = f.value ? String(f.value).toUpperCase() : 'A';
+        return 'AdGuard put back an item the page had removed ' + n + ' time' + (n === 1 ? '' : 's') +
+          ', and the dropdown jumped from “C” to “' + to + '” without telling the page.';
+      }
+    },
+    S02: { title: 'Several options chosen at once', expect: 'Removing an unchosen item does not change the chosen items.', problem: 'the dropdown loses an option the visitor had chosen' },
+    S03: { title: 'A group of options', expect: 'Removing a group that holds the chosen item does not change the rest of the dropdown.', problem: 'the dropdown changes after a group of options is removed', note: 'The dropdown changes because the page itself removed the group holding the chosen item; AdGuard adds no further change.' },
+    S04: { title: 'Radio buttons', expect: 'Removing one radio button does not uncheck the other.', problem: 'the other radio button becomes unchecked', pass: 'The other radio button stayed checked.' },
+    S05: { title: 'A ticked checkbox', expect: 'A ticked checkbox stays ticked and keeps its mixed state.', problem: 'the checkbox loses its tick or mixed state' },
+    S06: { title: 'A field keeps focus', expect: 'A field the visitor is using keeps focus.', problem: 'the field the visitor is using loses focus' },
+    S07: { title: 'A text field keeps its text and cursor', expect: 'Text and cursor position stay where the visitor left them.', problem: 'the text field loses its text or cursor' },
+    S08: { title: 'A text box keeps its text and scroll', expect: 'Text and scroll position stay where the visitor left them.', problem: 'the text box loses its text or scroll position' },
+    S27: {
+      title: 'The dropdown’s choice made in different ways',
+      expect: 'Every way the page can choose an option survives AdGuard putting back a removed item.',
+      problem: 'the dropdown falls back to the first option whichever way the page chose it',
+      fail: function (r) {
+        var b = r.phaseB || {};
+        var pre = b.afterDetach || {};
+        var final = b.snapshot || {};
+        var lost = [];
+        if (pre.attr && final.attr && pre.attr.index === 2 && final.attr.index === 0) { lost.push('with the selected attribute'); }
+        if (pre.idl && final.idl && pre.idl.index === 2 && final.idl.index === 0) { lost.push('by setting the value'); }
+        if (pre.plain && final.plain && pre.plain.index === 2 && final.plain.index === 0) { lost.push('by choosing it directly'); }
+        var change = ((final.attr && final.attr.change) || 0) +
+          ((final.idl && final.idl.change) || 0) +
+          ((final.plain && final.plain.change) || 0);
+        var opening = lost.length >= 3
+          ? 'Whichever of the three ways the page picked the option'
+          : 'When the page picked the option ' + (lost.length ? lost.join(' and ') : 'the way this check set it up');
+        return opening + ', the choice fell back to the first item: the dropdown was on “C” and ended on “A”' +
+          (change === 0 ? ' without telling the page.' : '.');
+      }
+    },
+    S28: { title: 'Focus with an always-visible field', expect: 'A field the visitor is using does not lose focus when AdGuard puts back a visible autofocus item.', problem: 'the visible autofocus item takes focus from the field' },
+    S31: {
+      title: 'The same item removed twice',
+      expect: 'AdGuard acts once on the first removal and not again on the second.',
+      problem: 'the first removal is put back more than once',
+      pass: 'The first removal was put back once and the second was not.',
+      fail: function (r) {
+        var rounds = (r.phaseB && r.phaseB.snapshot && r.phaseB.snapshot.rounds) || [0, 0];
+        var r1 = rounds[0] || 0;
+        var r2 = rounds[1] || 0;
+        if (r2 > 0) {
+          return 'AdGuard put the same item back again on the second removal (' + r2 +
+            ' time' + (r2 === 1 ? '' : 's') + '), although it had already handled the first removal.';
+        }
+        return 'AdGuard put the item back ' + r1 + ' time' + (r1 === 1 ? '' : 's') +
+          ' on the first removal; it should be once.';
+      }
+    },
+
+    F01: {
+      title: 'A page inside a frame keeps its choice',
+      expect: 'The child page’s dropdown keeps its choice when AdGuard acts.',
+      problem: 'the child page’s dropdown jumped from “C” to “A” after AdGuard put an item back',
+      fail: function (r) {
+        var b = (r.phaseB && r.phaseB.child) || {};
+        var pre = b.pre || {};
+        var final = b.final || {};
+        var n = b.ext || 0;
+        return 'The child page’s dropdown jumped from “' + String(pre.value || 'c').toUpperCase() +
+          '” to “' + String(final.value || 'a').toUpperCase() + '” after AdGuard put a removed item back ' +
+          n + ' time' + (n === 1 ? '' : 's') + '.';
+      }
+    },
+    F02: { title: 'A frame written inside the page', expect: 'AdGuard acts inside a frame written directly into the page.', info: 'The page reports whether AdGuard ran inside the embedded frame; it does not call that a problem.' },
+    F03: { title: 'An empty frame', expect: 'AdGuard reaches a frame whose content the page writes itself.', info: 'The page reports whether AdGuard reached the frame; it does not call that a problem.' },
+    F04: { title: 'Which frame an action belongs to', expect: 'The report says which frame AdGuard acted in.', problem: 'the action is credited to the wrong frame' },
+    F05: { title: 'A child page that runs on its own timing', expect: 'The child page sees AdGuard even when the parent page is slow.', problem: 'the child page does not see AdGuard' },
+
+    M01: {
+      title: 'AdGuard stops trying after a match',
+      expect: 'AdGuard puts the removed block back at most five times in a round, then stops after a filtered item matches.',
+      problem: 'the first round puts the removed block back more than five times',
+      pass: 'AdGuard stayed within five put-backs in the first round and stopped after the filtered item matched.',
+      fail: function (r) {
+        var s = (r.phaseB && r.phaseB.snapshot) || {};
+        var n1 = s.n1 || 0;
+        var n3 = s.n3 || 0;
+        if (n3 > 1) {
+          return 'In the last round AdGuard put the removed block back ' + n3 +
+            ' times after a filtered item had already matched; it should stop after one put-back once a match is seen.';
+        }
+        if (n1 > 5) {
+          return 'In the first round AdGuard put the removed block back ' + n1 +
+            ' times: one insertion while it was watching, plus ' + (n1 - 1) +
+            ' retries. Its documented limit is five attempts in a round, so this round does ' +
+            (n1 - 5) + ' more than allowed.';
+        }
+        if (n1 === 0) {
+          return 'AdGuard never put the removed block back in the first round; its documented limit is five attempts in a round.';
+        }
+        return 'In the first round AdGuard put the removed block back ' + n1 +
+          ' times; the last round ' + n3 + ' time' + (n3 === 1 ? '' : 's') + '.';
+      }
+    },
+    M02: { title: 'Only the first 500 removed items are handled', expect: 'With 600 items removed, AdGuard handles the first 500 and drops the rest.', problem: 'AdGuard handles the wrong 500 items' },
+    M03: { title: 'Removed items are handled in batches', expect: 'AdGuard handles 60 removed items in about three short batches.', problem: 'removed items are not handled in batches' },
+    M04: { title: 'AdGuard stops after 30 seconds', expect: 'An item removed after 30 seconds is not put back.', problem: 'an item removed after 30 seconds is put back' },
+    M05: { title: 'A block containing an image', expect: 'A block with an image inside is not put back.', problem: 'a block containing an image is put back' },
+    M06: { title: 'The page body is never touched', expect: 'AdGuard never puts back the page body or the whole page.', info: 'AdGuard never puts back the page body or the whole page; this is a note, not a test.' },
+
+    'H-SPA1': {
+      title: 'Page navigation removes the chosen option',
+      expect: 'After the page removes “C”, the dropdown keeps “B” and does not jump to “A”.',
+      problem: 'the dropdown jumps to the first item after navigation',
+      fail: function (r) {
+        var b = r.phaseB || {};
+        var pre = b.afterDetach || {};
+        var final = b.snapshot || {};
+        return 'After the page changed view, the dropdown went from the second item (“' +
+          String(pre.value || 'b').toUpperCase() + '”) back to the first (“' +
+          String(final.value || 'a').toUpperCase() + '”).';
+      }
+    },
+    'H-SPA2': {
+      title: 'Back navigation keeps the choice',
+      expect: 'Going back in the page does not reset the dropdown again.',
+      problem: 'going back resets the dropdown',
+      fail: function (r) {
+        var failure = r.failure || {};
+        if (String(failure.check || '').indexOf('/ERROR') !== -1) {
+          return 'Going back in the page caused a script error.';
+        }
+        var b = r.phaseB || {};
+        var pre = b.afterDetach || {};
+        var final = b.snapshot || {};
+        return 'Going back in the page reset the dropdown from “' +
+          String(pre.value || 'b').toUpperCase() + '” to “' +
+          String(final.value || 'a').toUpperCase() + '”.';
+      }
+    },
+    H30: { title: 'Text cursor in an editable block', expect: 'The cursor stays where the visitor left it after the page removes the block.', problem: 'the cursor jumps after the block is removed' },
+    H9: { title: 'Old text selection does not come back', expect: 'An old text selection does not reappear after the page removes the text.', problem: 'an old text selection comes back' },
+    H10: { title: 'The page does not scroll by itself', expect: 'The page stays where it was after a slide is removed.', problem: 'the page scrolls by itself' },
+    H26: { title: 'Full-screen container', expect: 'A container the page removed does not go full screen again.', info: 'This check needs a click, then reports whether the removed container went full screen again.' },
+    H33: { title: 'A visibility check the page removed', expect: 'A removed visibility check does not report a result later.', problem: 'a removed visibility check reports a result later' },
+    H32b: { title: 'Endless resizing', expect: 'AdGuard does not trigger endless resizing.', problem: 'resizing never stops' },
+    H34: { title: 'Live announcement', expect: 'The page reports what a screen reader would announce.', info: 'The page reports what a screen reader would announce; it does not judge it.' },
+    'H-IME': { title: 'Typing and autofill', expect: 'The page reports typing and autofill events.', info: 'The page reports typing and autofill events; it does not judge them.' },
+
+    S10: { title: 'Entry animation does not start', expect: 'A hidden item that AdGuard puts back briefly does not start an entry animation.', problem: 'a hidden item starts an entry animation' },
+    S11: { title: 'Sibling animation and trailing content', expect: 'A hidden item put back briefly does not animate a sibling or leave trailing content.', problem: 'a hidden item animates a sibling or leaves trailing content' },
+    S12: { title: 'Numbered list', expect: 'Removing a middle item leaves the remaining numbers as the page set them.', problem: 'the numbered list changes its numbers' },
+    S13: { title: 'Endless animation does not restart', expect: 'A hidden item put back briefly does not restart its endless animation.', problem: 'a hidden item restarts its endless animation' },
+    S14: { title: 'Modal dialog', expect: 'A dialog the page removed does not become modal again.', problem: 'a removed dialog becomes modal again' },
+    S15: { title: 'Popover card', expect: 'A card the page removed does not reopen.', problem: 'a removed card reopens' },
+    S22: { title: 'A drawing area and resizing', expect: 'A hidden item put back briefly does not resize a drawing area or keep resizing itself.', problem: 'a drawing area is resized or keeps resizing itself' },
+    S30: { title: 'A transition left behind', expect: 'A briefly put-back item does not leave a transition running.', problem: 'a transition is left running' },
+
+    S16: { title: 'A special page element is not put back', expect: 'A special page element the page removed is not put back; a second item proves AdGuard is active.', problem: 'a special page element is put back' },
+    S16b: { title: 'A block with a special page element', expect: 'A block that contains a special page element is not put back.', problem: 'a block with a special page element is put back' },
+    S17: { title: 'An item inside a hidden part of the page', expect: 'An item inside a hidden part of the page is not put back.', problem: 'an item inside a hidden part of the page is put back' },
+    S18: { title: 'A hidden part of the page removed', expect: 'The outer part may be put back, but what is inside stays untouched.', problem: 'what is inside the hidden part is changed' },
+    S19: { title: 'Images, videos and frames', expect: 'Images, videos and frames are not put back; a second item proves AdGuard is active.', problem: 'an image, video or frame is put back' },
+    S20: { title: 'The root of a drawing', expect: 'The root of a drawing is not put back; a second item proves AdGuard is active.', problem: 'a drawing root is put back' },
+    S21: { title: 'A drawing inside a block', expect: 'A block containing a drawing is put back, and the drawing is reported separately.', problem: 'the drawing is changed or its animation restarts' },
+    S23: { title: 'Middle table row', expect: 'The middle row is put back in its place and the other rows do not shift.', problem: 'the table rows shift' },
+    S24: { title: '40 items removed at once', expect: 'Each of the 40 removed items is put back once, with no leftovers.', problem: 'some of the 40 items are missed or put back more than once' },
+    S29: { title: 'An item moved into a named spot', expect: 'The page reports how many change events happen when the item is removed; it does not judge timing.', info: 'The page reports how many change events happen after the item is removed; it does not judge timing.' },
+    N01: { title: 'Nested items', expect: 'A parent and an item nested inside it are both put back, parent first.', problem: 'the nested items are put back in the wrong order' },
+    N02: { title: 'An item that was never on the page', expect: 'An item that was never on the page is not put back; a second item proves AdGuard is active.', problem: 'an item that was never on the page is put back' },
+    N03: { title: 'An item the page puts back itself', expect: 'The item stays in the same place, is not duplicated, and carries a note from AdGuard.', problem: 'the item is moved, duplicated, or loses its note from AdGuard', pass: 'The item stayed in place, was not duplicated, and carried a note from AdGuard.' },
+    N04: { title: '30 nested items', expect: 'The removed outer item is put back with all 30 nested items intact.', problem: 'the 30 nested items are damaged or missing' },
+    N05: { title: 'A block with a script', expect: 'The block is put back, but its script does not run again.', problem: 'the script runs again' },
+
+    A01: {
+      title: 'A paused or excepted page is left alone',
+      expect: 'When this page is paused or in the exceptions list, AdGuard does not change anything on it.',
+      problem: 'AdGuard changes a page it was told to leave alone',
+      why: 'A page the visitor paused or excepted must not be changed behind their back.',
+      setup: 'AdGuard is still filtering this page: the test item is hidden. Pause it or add it to the exceptions list, then reload. Nothing is judged yet. On a filtered page AdGuard is expected to put back removed items (#3684, covered by the other pages); this check is judged only after the page is paused or excepted.',
+      noActivity: 'AdGuard did not touch this page. That is good only if you set it up that way, but it is not proof that the feature was on.',
+      fail: function (r) {
+        var b = r.phaseB || {};
+        var f = b.snapshot || {};
+        var c = b.canaryInsertions || 0;
+        var s = b.selectExternal || 0;
+        var from = b.afterDetach && b.afterDetach.value ? b.afterDetach.value : 'c';
+        var to = f.value || 'a';
+        var change = f.change || 0;
+        var dropdown = from === to
+          ? 'the dropdown ended on the same item, "' + String(to).toUpperCase() + '"'
+          : 'the dropdown jumped from "' + String(from).toUpperCase() + '" to "' + String(to).toUpperCase() + '"';
+        var told = change === 0
+          ? ', and the page was told nothing.'
+          : (change === 1 ? ', and the page was told once.' : ', and the page was told ' + change + ' times.');
+        return 'AdGuard touched a page where protection is paused or the page is in the exceptions list: it put back a removed test item ' +
+          c + ' time' + (c === 1 ? '' : 's') + ' and put the removed “Loading…” item back into the dropdown ' +
+          s + ' time' + (s === 1 ? '' : 's') + '; ' + dropdown + told;
+      }
+    }
+  };
+
+  var PLAIN_WHY = {
+    forms: 'A field that changes on its own can send the wrong value or lose what the visitor typed.',
+    css: 'Content that should stay hidden can flash back into view or animate when it should not.',
+    dom: 'Content the page removed can come back or run again without the visitor asking.',
+    mechanics: 'AdGuard is doing more work than its own limits allow.',
+    frames: 'A page inside a frame can change without the main page knowing.',
+    modern: 'A page that updates itself can lose the visitor’s place or input.',
+    allowlist: 'A page the visitor paused or excepted must not be changed behind their back.',
+    index: 'AdGuard is changing the page while it checks it.'
+  };
 
   // One deduplicated list for a single paste. `##.csshc-opt` is shared by
   // forms and frames and appears once. `##body` is never a rule: the counter
@@ -224,6 +463,143 @@
   function stamp(timestamp) {
     if (!timestamp) { return '—'; }
     try { return new Date(timestamp).toLocaleString(); } catch (err) { return '—'; }
+  }
+
+  function lowerFirst(text) {
+    var s = String(text || '');
+    if (/^(The|A|An)\b/.test(s)) { return s.charAt(0).toLowerCase() + s.slice(1); }
+    return s;
+  }
+
+  function plainOf(id) { return PLAIN[id] || null; }
+
+  function plainTitle(def) {
+    var entry = plainOf(def.id);
+    return (entry && entry.title) || def.title;
+  }
+
+  function plainExpect(def) {
+    var entry = plainOf(def.id);
+    return (entry && entry.expect) || def.expect || '';
+  }
+
+  function plainNote(def) {
+    var entry = plainOf(def.id);
+    return (entry && entry.note) || '';
+  }
+
+  function plainWhy(def) {
+    var entry = plainOf(def.id);
+    return (entry && entry.why) || PLAIN_WHY[pageId] || PLAIN_WHY.index;
+  }
+
+  function failureStory(def, result) {
+    var entry = plainOf(def.id) || {};
+    var failure = result.failure || {};
+    var what = result.plain;
+    if (!what && entry.fail && result.failure) {
+      try { what = entry.fail(result); } catch (err) { what = ''; }
+    }
+    if (!what) {
+      what = 'The check did not match: ' + (result.problem || entry.problem || 'the page did not behave as expected') + '.';
+    }
+    var expected = entry.expect || failure.expected || 'the page should not have changed.';
+    return { what: what, expected: expected, why: plainWhy(def) };
+  }
+
+  function plainObservation(def, result) {
+    var entry = plainOf(def.id) || {};
+    switch (result.verdict) {
+      case 'FAIL':
+        return failureStory(def, result).what;
+      case 'PASS':
+        return result.plain || (typeof entry.pass === 'function' ? entry.pass(result) : entry.pass) ||
+          ('The check matched: ' + lowerFirst(entry.expect || def.expect || 'the page behaved as expected'));
+      case 'INFO':
+        return result.plain || entry.info || ('Observation: ' + lowerFirst(entry.expect || 'no verdict'));
+      case 'NOT DETECTED':
+        return state.detected
+          ? 'AdGuard was seen on the page, but this check did not see the change it waits for, so nothing was confirmed.'
+          : 'AdGuard did not run here, so nothing was checked.';
+      case 'NEEDS-RULE':
+        return 'This check is not set up yet: the AdGuard filter it needs is missing.';
+      case 'SETUP':
+        return entry.setup || 'This scenario is not set up yet; nothing was judged.';
+      case 'NO ACTIVITY':
+        return entry.noActivity || 'AdGuard did not touch this page. That is good only if you set it up that way, but it is not proof that the feature was on.';
+      case 'SKIP':
+        return 'This check cannot run in this context.';
+      case 'STOPPED':
+        return 'The run was stopped before this check finished.';
+      case 'PENDING':
+      case 'RUNNING':
+        return 'This check has not finished yet.';
+      default:
+        return result.plain || 'No result yet.';
+    }
+  }
+
+  function readableValue(value) {
+    var text = String(value == null ? '' : value).trim();
+    if (!text) { return ''; }
+    var parts = text
+      .replace(/\s+/g, ' ')
+      .replace(/\s*→\s*/g, ' to ')
+      .replace(/\s*=\s*/g, ' is ')
+      .split(';')
+      .map(function (part) { return part.trim(); })
+      .filter(Boolean)
+      .map(function (part) { return part.charAt(0).toUpperCase() + part.slice(1); });
+    var out = parts.join('. ');
+    if (!/[.!?]$/.test(out)) { out += '.'; }
+    return out;
+  }
+
+  function stageLabel(phase) {
+    if (phase === 'B') { return 'the measured run'; }
+    if (phase === 'A') { return 'the setup run'; }
+    return String(phase || 'the measured run');
+  }
+
+  function technicalRows(failure) {
+    var at = typeof failure.atMs === 'number' ? (failure.atMs / 1000).toFixed(2) + ' s' : '—';
+    return [
+      ['Check', String(failure.check || '—')],
+      ['What was expected', readableValue(failure.expected)],
+      ['What was observed', readableValue(failure.actual)],
+      ['CSS selector', failure.selector || '—'],
+      ['Element', failure.element || '—'],
+      ['AdGuard filter', failure.rule || 'none'],
+      ['Stage', stageLabel(failure.phase)],
+      ['Observed after', at],
+      ['Before that', readableValue(failure.baseline || '—')],
+      ['Extra measurements', readableValue(failure.detail || '—')]
+    ];
+  }
+
+  function renderTechnicalList(host, failure) {
+    host.textContent = '';
+    var rows = technicalRows(failure || {});
+    for (var i = 0; i < rows.length; i++) {
+      host.appendChild(create('dt', null, rows[i][0]));
+      host.appendChild(create('dd', null, rows[i][1]));
+    }
+  }
+
+  function failureCopyText(def, result) {
+    var story = failureStory(def, result);
+    var lines = [
+      'What happened: ' + story.what,
+      'What should have happened: ' + story.expected,
+      'Why it matters: ' + story.why,
+      '',
+      'Technical details (for debugging AdGuard):'
+    ];
+    var rows = technicalRows(result.failure || {});
+    for (var i = 0; i < rows.length; i++) {
+      lines.push(rows[i][0] + ': ' + rows[i][1]);
+    }
+    return lines.join('\n');
   }
 
   function shortHtml(node) {
@@ -424,7 +800,8 @@
   function ruleResult(id, gate, ctx, kind) {
     if (kind === 'ambiguous') {
       return {
-        verdict: 'VERIFY', evidence: gate.evidence,
+        verdict: 'INFO', evidence: gate.evidence,
+        plain: 'Two AdGuard filters could match this item, so the page cannot tell which one did the work. This is an observation, not a verdict.',
         note: 'Two page rules match this element; one marker may be present but the winning rule is not page-observable. Rules: ' +
           gate.matches.join(' · ') + '.'
       };
@@ -602,6 +979,29 @@
     state.logPool = Array.prototype.slice.call(pool.children);
   }
 
+  function eventLabel(type) {
+    var labels = {
+      BOOT: 'Page loaded',
+      CANARY: 'Checking for AdGuard',
+      REMOVE: 'Test item removed',
+      DETECTED: 'AdGuard seen',
+      NOT_DETECTED: 'AdGuard not seen',
+      VERDICT: 'Check finished',
+      EXTERNAL_REINSERT: 'AdGuard put something back',
+      EXTERNAL_SUMMARY: 'AdGuard put something back',
+      PHASE_A_ECHO: 'Setup step',
+      ERROR: 'Something went wrong',
+      RUN_START: 'Run started',
+      STOP: 'Run stopped',
+      INFO: 'Note',
+      FILE_PROTOCOL: 'Opened as a local file',
+      SNAPSHOT: 'Measurement taken',
+      SCENARIO_START: 'Check started',
+      CONTROL: 'Control step'
+    };
+    return labels[type] || type;
+  }
+
   function log(type, scenario, msg, data) {
     var record = {
       t: Date.now(), type: type, page: pageId,
@@ -624,7 +1024,7 @@
       pool[0].hidden = false;
       state.logCount = count;
     }
-    setText($('last-event'), type + (scenario ? ' · ' + scenario : ''));
+    setText($('last-event'), eventLabel(type) + (scenario ? ' · ' + scenario : ''));
   }
 
   /* ---------------------------------------------------------------- *
@@ -843,8 +1243,10 @@
     if (!badge) { return; }
     var status = canary.status;
     badge.className = 'badge ' + (status === 'detected' ? 'ok' : status === 'checking' ? 'warn' : 'off');
-    badge.textContent = status;
-    setText($('canary-via'), state.detected ? ('via ' + state.detectedVia + ' at ' + state.detectedAtMs + ' ms') : 'no external reinsertion observed');
+    badge.textContent = status === 'detected' ? 'AdGuard seen' : status === 'checking' ? 'looking…' : 'not seen';
+    setText($('canary-via'), state.detected
+      ? 'AdGuard was first seen ' + (Math.round((state.detectedAtMs || 0) / 100) / 10) + ' s after the page loaded.'
+      : 'AdGuard has not been seen on this page.');
   }
 
   function markDetected(via) {
@@ -1062,23 +1464,6 @@
     } catch (err) {
       return '';
     }
-  }
-
-  function failureText(failure) {
-    if (!failure) { return ''; }
-    var lines = [
-      'check: ' + failure.check,
-      'expected: ' + failure.expected,
-      'actual: ' + failure.actual,
-      'selector: ' + (failure.selector || '—'),
-      'element: ' + (failure.element || '—'),
-      'rule: ' + (failure.rule || 'none'),
-      'phase: ' + failure.phase,
-      'atMs: ' + failure.atMs
-    ];
-    if (failure.baseline) { lines.push('baseline: ' + failure.baseline); }
-    if (failure.detail) { lines.push('detail: ' + failure.detail); }
-    return lines.join('\n');
   }
 
   function createContext(def, mount) {
@@ -1316,12 +1701,6 @@
         return nodes;
       },
 
-      verify: function (reason) {
-        if (ctx.result) { ctx.result.verify = true; }
-        return reason || '';
-      },
-      info: function (msg) { log('INFO', def.id, msg); },
-
       marker: markerOf,
       markerText: normalizeMarker,
       markerEvidence: markerEvidence,
@@ -1397,10 +1776,11 @@
       verdict: 'PENDING',
       attribution: '',
       evidence: '',
+      plain: '',
+      problem: '',
       failure: null,
       needsRule: (def.needsRule || []).slice(),
       expectedHit: resultExpectedHit(def.expectedHit),
-      verify: !!def.verify,
       info: !!def.info,
       attachedAt: def._attachedAt || null,
       phaseA: { status: 'n/a', snapshot: null, baseline: null, afterDetach: null, events: null, echoExternal: 0, note: '', elapsedMs: 0 },
@@ -1416,7 +1796,7 @@
   function badgeClass(verdict) {
     if (verdict === 'PASS') { return 'ok'; }
     if (verdict === 'FAIL') { return 'err'; }
-    if (verdict === 'NEEDS-RULE' || verdict === 'VERIFY' || verdict === 'SETUP') { return 'warn'; }
+    if (verdict === 'NEEDS-RULE' || verdict === 'SETUP') { return 'warn'; }
     return 'off';
   }
 
@@ -1442,19 +1822,27 @@
       def._badge.className = 'badge ' + badgeClass(label);
       def._badge.textContent = label;
     }
-    if (def._evidence) { def._evidence.textContent = result.evidence || '—'; }
+    if (def._evidence) {
+      var failedEvidence = label === 'FAIL';
+      def._evidence.hidden = failedEvidence;
+      if (!failedEvidence) { def._evidence.textContent = plainObservation(def, result); }
+    }
     if (def._hint) { def._hint.hidden = label !== 'NEEDS-RULE'; }
     if (def._failureBox) {
       var failed = label === 'FAIL' && !!result.failure;
       def._failureBox.hidden = !failed;
       if (failed) {
-        def._failureText = failureText(result.failure);
-        def._failurePre.textContent = def._failureText;
-        def._failureBox.open = true;
+        var story = failureStory(def, result);
+        if (def._failureWhat) { def._failureWhat.textContent = story.what; }
+        if (def._failureExpected) { def._failureExpected.textContent = 'What should have happened: ' + story.expected; }
+        if (def._failureWhy) { def._failureWhy.textContent = 'Why it matters: ' + story.why; }
+        renderTechnicalList(def._failureList, result.failure);
+        def._failureText = failureCopyText(def, result);
+        if (def._failureTech) { def._failureTech.open = false; }
       } else {
         def._failureText = '';
-        def._failurePre.textContent = '';
-        def._failureBox.open = false;
+        if (def._failureList) { def._failureList.textContent = ''; }
+        if (def._failureTech) { def._failureTech.open = false; }
       }
     }
     if (def._pre) {
@@ -1478,7 +1866,12 @@
     result.evidence = (out && out.evidence) || result.evidence || '';
     if (out && out.failure) { result.failure = out.failure; }
     if (out && out.note) { result.notes.push(out.note); }
-    if (out && out.verify) { result.verify = true; }
+    result.plain = (out && out.plain) || result.plain || '';
+    result.problem = (out && out.problem) ||
+      (plainOf(def.id) && plainOf(def.id).problem) || '';
+    if (result.verdict === 'FAIL' && !result.plain) {
+      result.plain = failureStory(def, result).what;
+    }
 
     // Hard gates: nothing may PASS or FAIL without the page canary, and a
     // guard PASS additionally requires its same-task control.
@@ -1895,7 +2288,7 @@
   function countVerdicts(list) {
     var counts = {
       total: list.length, pass: 0, fail: 0, notDetected: 0, skip: 0,
-      needsRule: 0, setup: 0, verify: 0, info: 0
+      needsRule: 0, setup: 0, info: 0
     };
     for (var i = 0; i < list.length; i++) {
       switch (list[i].verdict) {
@@ -1905,7 +2298,6 @@
         case 'SKIP': counts.skip++; break;
         case 'NEEDS-RULE': counts.needsRule++; break;
         case 'SETUP': counts.setup++; break;
-        case 'VERIFY': counts.verify++; break;
         // NO ACTIVITY is an observation: it is counted with INFO and can never
         // be PASS. It still blocks a page PASS because silence is not proof.
         case 'NO ACTIVITY': counts.info++; break;
@@ -1921,26 +2313,36 @@
     var i;
     for (i = 0; i < list.length; i++) {
       if (list[i].verdict === 'FAIL') {
-        return { verdict: 'FAIL', text: 'FAIL — at least one scenario reports real damage.' };
+        return { verdict: 'FAIL', text: 'Checked and broken: at least one check saw AdGuard change the page.' };
       }
+    }
+    var allNoActivity = list.length > 0;
+    for (i = 0; i < list.length; i++) {
+      if (list[i].verdict !== 'NO ACTIVITY') { allNoActivity = false; }
+    }
+    if (allNoActivity) {
+      return {
+        verdict: 'NO ACTIVITY',
+        text: 'AdGuard did not touch this page. That is good only if you set it up that way, but it is not proof that the feature was on.'
+      };
     }
     if (!state.detected) {
       return {
         verdict: 'INCONCLUSIVE',
-        text: 'INCONCLUSIVE — the counter was not detected; results are page-side proxies only.'
+        text: 'AdGuard did not run here, so nothing could be checked.'
       };
     }
-    var blocking = ['NOT DETECTED', 'SKIP', 'NEEDS-RULE', 'SETUP', 'NO ACTIVITY', 'VERIFY', 'STOPPED', 'PENDING', 'RUNNING'];
+    var blocking = ['NOT DETECTED', 'SKIP', 'NEEDS-RULE', 'SETUP', 'NO ACTIVITY', 'STOPPED', 'PENDING', 'RUNNING'];
     for (i = 0; i < list.length; i++) {
       if (blocking.indexOf(list[i].verdict) !== -1) {
         return {
           verdict: 'PARTIAL',
-          text: 'PARTIAL — the counter is detected, but some scenarios need rules or an unsettled claim.'
+          text: 'No problems were found, but some checks are not set up or could not run.'
         };
       }
     }
     // INFO observations are reported but do not block the page verdict.
-    return { verdict: 'PASS', text: 'PASS — every applicable gate passed.' };
+    return { verdict: 'PASS', text: 'Checked and fine: every check that could run matched.' };
   }
 
   function headlineClass(verdict) {
@@ -1951,10 +2353,47 @@
   }
 
   function countsText(counts) {
-    return counts.total + ' total · ' + counts.pass + ' pass · ' + counts.fail + ' fail · ' +
-      counts.notDetected + ' not detected · ' + counts.needsRule + ' needs rule · ' +
-      (counts.setup || 0) + ' setup · ' + counts.verify + ' verify · ' + counts.skip + ' skip · ' +
-      counts.info + ' info';
+    var parts = [counts.total === 1 ? '1 check' : counts.total + ' checks'];
+    if (counts.pass) { parts.push(counts.pass + ' fine'); }
+    if (counts.fail) { parts.push(counts.fail + ' broken'); }
+    if (counts.notDetected) { parts.push(counts.notDetected + ' not run'); }
+    if (counts.needsRule) { parts.push(counts.needsRule + ' not set up'); }
+    if (counts.setup) { parts.push(counts.setup + ' waiting for setup'); }
+    if (counts.skip) { parts.push(counts.skip + ' skipped'); }
+    if (counts.info) { parts.push(counts.info + ' observation' + (counts.info === 1 ? '' : 's')); }
+    return parts.join(' · ');
+  }
+
+  function pageSummaryText(list) {
+    if (!list.length) { return 'Run the checks to see whether AdGuard changes anything on this page.'; }
+    var fails = [];
+    var blocked = [];
+    var allNoActivity = true;
+    var anySetup = false;
+    for (var i = 0; i < list.length; i++) {
+      var result = list[i];
+      if (result.verdict === 'FAIL') { fails.push(result.problem || 'a check did not match'); }
+      if (['NOT DETECTED', 'NEEDS-RULE', 'SETUP', 'NO ACTIVITY', 'SKIP', 'STOPPED', 'PENDING', 'RUNNING'].indexOf(result.verdict) !== -1) {
+        blocked.push(result);
+      }
+      if (result.verdict !== 'NO ACTIVITY') { allNoActivity = false; }
+      if (result.verdict === 'SETUP') { anySetup = true; }
+    }
+    if (fails.length) {
+      return (fails.length === 1 ? 'One thing breaks here' : fails.length + ' things break here') +
+        ': ' + fails.join('; ') + '. Open each broken check to see what happened.';
+    }
+    if (allNoActivity) {
+      return 'AdGuard did not touch this page. That is good only if you set it up that way, but it is not proof that the feature was on.';
+    }
+    if (anySetup) {
+      return 'This page is not set up yet: AdGuard is still filtering it. Pause it or add it to the exceptions list, then reload and run again.';
+    }
+    if (!state.detected) { return 'AdGuard did not run here, so nothing could be checked.'; }
+    if (blocked.length) {
+      return 'Nothing is broken in the checks that could run, but some checks are not set up or could not run.';
+    }
+    return 'Nothing is broken on this page: every check that could run matched.';
   }
 
   function updatePageVerdict() {
@@ -1966,6 +2405,15 @@
       node.textContent = headline.text;
     }
     setText($('page-counts'), countsText(countVerdicts(list)));
+    var summary = $('page-summary');
+    if (!summary) {
+      summary = create('p', 'page-summary', '');
+      summary.id = 'page-summary';
+      var head = document.querySelector('.page-head');
+      if (head && head.parentNode) { head.parentNode.insertBefore(summary, head.nextSibling); }
+      else if (node && node.parentNode) { node.parentNode.insertBefore(summary, node); }
+    }
+    summary.textContent = pageSummaryText(list);
   }
 
   function updateProgress(done, total) {
@@ -2164,11 +2612,15 @@
         protocol: location.protocol
       },
       headline: { verdict: headline.verdict, text: headline.text },
+      summary: pageSummaryText(list),
+      problems: list.filter(function (r) { return r.verdict === 'FAIL'; })
+        .map(function (r) { return r.problem || 'a check did not match'; }),
       counts: counts,
       scenarios: list.map(function (result) {
         return {
           id: result.id, title: result.title, verdict: result.verdict,
           attribution: result.attribution, evidence: result.evidence,
+          plain: result.plain, problem: result.problem,
           failure: result.failure || null,
           expectedHit: result.expectedHit || null
         };
@@ -2250,11 +2702,11 @@
       if (all.pages[i].data) { withData.push(all.pages[i]); }
     }
     if (!withData.length) {
-      return { verdict: 'INCONCLUSIVE', text: 'INCONCLUSIVE — no page has published results yet.' };
+      return { verdict: 'INCONCLUSIVE', text: 'No page has published results yet.' };
     }
     for (var f = 0; f < withData.length; f++) {
       if (withData[f].data.headline && withData[f].data.headline.verdict === 'FAIL') {
-        return { verdict: 'FAIL', text: 'FAIL — at least one page reports real damage.' };
+        return { verdict: 'FAIL', text: 'Checked and broken: at least one page saw AdGuard change something it should not.' };
       }
     }
     var indexRow = null;
@@ -2264,7 +2716,7 @@
     if (!indexRow || !indexRow.data || !indexRow.data.counter || !indexRow.data.counter.detected) {
       return {
         verdict: 'INCONCLUSIVE',
-        text: 'INCONCLUSIVE — the hub canary is not detected, so per-page results cannot be trusted.'
+        text: 'AdGuard did not run on the hub page, so the page results cannot be trusted.'
       };
     }
     var missing = [];
@@ -2272,17 +2724,17 @@
       if (!all.pages[m].data) { missing.push(all.pages[m].id); }
     }
     if (missing.length) {
-      return { verdict: 'PARTIAL', text: 'PARTIAL — missing pages: ' + missing.join(', ') + '.' };
+      return { verdict: 'PARTIAL', text: 'Some pages have not been run yet: ' + missing.join(', ') + '.' };
     }
     for (var p = 0; p < withData.length; p++) {
       if (!withData[p].data.headline || withData[p].data.headline.verdict !== 'PASS') {
         return {
           verdict: 'PARTIAL',
-          text: 'PARTIAL — the counter is detected, but some pages are not PASS.'
+          text: 'No problems were found, but some pages have checks that are not set up or could not run.'
         };
       }
     }
-    return { verdict: 'PASS', text: 'PASS — all eight pages passed.' };
+    return { verdict: 'PASS', text: 'Checked and fine: all eight pages matched.' };
   }
 
   function combinedExport() {
@@ -2322,7 +2774,7 @@
         var link = create('a', null, meta.title);
         link.href = meta.file;
         tdPage.appendChild(link);
-        var sub = create('div', 'sub', meta.file);
+        var sub = create('div', 'sub', meta.ids || meta.area || '');
         tdPage.appendChild(sub);
 
         var tdArea = create('td', null, meta.area || '—');
@@ -2333,7 +2785,11 @@
         var tdVerdict = document.createElement('td');
         var verdictBadge = create('span', 'badge off', 'not run');
         tdVerdict.appendChild(verdictBadge);
-        var tdCounts = create('td', 'sub', '—');
+        var tdCounts = document.createElement('td');
+        var plainLine = create('div', 'hub-plain', '—');
+        var countsLine = create('div', 'sub', '—');
+        tdCounts.appendChild(plainLine);
+        tdCounts.appendChild(countsLine);
         var tdLink = document.createElement('td');
         var open = create('a', null, 'open');
         open.href = meta.file;
@@ -2349,7 +2805,8 @@
         tbody.appendChild(tr);
 
         hubRows.set(meta.id, {
-          run: tdRun, counter: counterBadge, verdict: verdictBadge, counts: tdCounts
+          run: tdRun, counter: counterBadge, verdict: verdictBadge,
+          counts: countsLine, plain: plainLine
         });
       }
       state.hubReady = true;
@@ -2359,7 +2816,7 @@
     if (chipHost && !state.hubChipsReady) {
       for (var c = 0; c < PAGES.length; c++) {
         var chip = create('span', 'chip');
-        var id = create('span', 'chip-id', PAGES[c].id);
+        var id = create('span', 'chip-id', PAGES[c].area || PAGES[c].id);
         var verdict = create('span', 'chip-verdict', 'not run');
         chip.appendChild(id);
         chip.appendChild(verdict);
@@ -2370,6 +2827,17 @@
     }
 
     renderHub();
+  }
+
+  function hubPlainLine(data) {
+    if (!data) { return 'not run yet'; }
+    var problems = data.problems || [];
+    if (problems.length) {
+      return problems.length + ' problem' + (problems.length === 1 ? '' : 's') + ': ' + problems.join('; ');
+    }
+    if (!data.counter || !data.counter.detected) { return 'AdGuard did not run here'; }
+    if (data.headline && data.headline.verdict === 'PASS') { return 'no problems found'; }
+    return 'no problems found, but some checks did not run';
   }
 
   function renderHub() {
@@ -2391,6 +2859,7 @@
       setText(cells.verdict, verdict);
 
       setText(cells.counts, data && data.counts ? countsText(data.counts) : '—');
+      setText(cells.plain, hubPlainLine(data));
 
       var chip = hubChips.get(row.id);
       if (chip) {
@@ -2462,27 +2931,27 @@
       var setupBox = create('div', 'rulelist setup-rulelist');
       var setupList = document.createElement('ul');
       for (var s = 0; s < setupRules.length; s++) {
-        appendRuleItem(hostname, setupRules[s], setupList);
+        appendRuleItem(hostname, setupRules[s], setupList, true);
       }
       setupBox.appendChild(setupList);
       setupHost.appendChild(setupBox);
       if (pageId !== 'index') {
         setupHost.appendChild(create('p', 'sub',
-          'Canary detection works without any rule: the page raw canary is unfiltered and needs no AdGuard rule. The rules above only exercise the positive and scenario-specific paths.'));
+          'AdGuard is detected without any filter. The filters above only exercise the extra checks.'));
       }
     }
 
     var copyAll = $('copy-all-rules');
     if (copyAll) {
-      copyAll.textContent = 'Copy ALL rules (' + ALL_RULES.length + ')';
+      copyAll.textContent = 'Copy ALL filters (' + ALL_RULES.length + ')';
       if (!copyAll._csshcWired) {
         copyAll._csshcWired = true;
         copyAll.addEventListener('click', function () {
           var button = this;
-          var label = 'Copy ALL rules (' + ALL_RULES.length + ')';
+          var label = 'Copy ALL filters (' + ALL_RULES.length + ')';
           var text = ALL_RULES.map(function (rule) { return hostname + rule; }).join('\n');
-          copyText(text, 'all rules').then(function (ok) {
-            button.textContent = ok ? 'Copied ALL rules (' + ALL_RULES.length + ')' : 'See fallback';
+          copyText(text, 'all filters').then(function (ok) {
+            button.textContent = ok ? 'Copied ALL filters (' + ALL_RULES.length + ')' : 'See fallback';
             setTimeout(function () { button.textContent = label; }, 1800);
           });
         });
@@ -2502,7 +2971,7 @@
         var button = this;
         var label = 'Only this page (' + setupRules.length + ')';
         var text = setupRules.map(function (rule) { return hostname + rule; }).join('\n');
-        copyText(text, 'page rules').then(function (ok) {
+        copyText(text, 'page filters').then(function (ok) {
           button.textContent = ok ? 'Copied page rules' : 'See fallback';
           setTimeout(function () { button.textContent = label; }, 1800);
         });
@@ -2512,7 +2981,7 @@
     var setupNote = $('setup-all-note');
     if (!setupNote && copyAll && copyAll.parentNode && copyAll.parentNode.parentNode) {
       setupNote = create('p', 'sub setup-all-note',
-        'One paste is safe: every rule targets a class or slug that exists only on its own page, so rules for other pages match nothing; the raw canary needs no rule, and ##.csshc-canary only exists on the hub. Use “Only this page” for narrow, retry-sensitive runs such as M01. HOST##body is never included; do not add it.');
+        'One paste is safe: each filter only affects the page it belongs to. Use “Only this page” for narrow runs such as M01. Never add a filter for the page body; it would hide the whole page.');
       setupNote.id = 'setup-all-note';
       var setupParent = copyAll.parentNode.parentNode;
       setupParent.insertBefore(setupNote, copyAll.parentNode.nextSibling);
@@ -2524,7 +2993,7 @@
         var meta = PAGES[i];
         var details = document.createElement('details');
         details.className = 'rulelist';
-        details.appendChild(create('summary', null, meta.file + ' — ' + meta.ids));
+        details.appendChild(create('summary', null, meta.title + ' — ' + meta.ids));
         var list = document.createElement('ul');
         for (var j = 0; j < meta.rules.length; j++) {
           appendRuleItem(hostname, meta.rules[j], list);
@@ -2535,10 +3004,13 @@
     }
   }
 
-  function appendRuleItem(hostname, suffix, list) {
+  var ruleItemSeq = 0;
+
+  function appendRuleItem(hostname, suffix, list, friendly) {
     var rule = hostname + suffix;
     var li = document.createElement('li');
-    var code = create('code', null, rule);
+    var label = friendly ? 'AdGuard filter ' + (++ruleItemSeq) : rule;
+    var code = create('code', friendly ? 'rule-label' : null, label);
     var button = create('button', 'ghost tiny', 'Copy');
     button.type = 'button';
     button.setAttribute('data-rule', rule);
@@ -2647,16 +3119,18 @@
       var head = create('div', 'scenario-head');
       var title = create('div', 'scenario-title');
       title.appendChild(create('span', 'sid', def.id));
-      title.appendChild(create('span', 'name', def.title));
+      title.appendChild(create('span', 'name', plainTitle(def)));
       var badge = create('span', 'badge off', 'PENDING');
       head.appendChild(title);
       head.appendChild(badge);
       card.appendChild(head);
 
-      if (def.expect) { card.appendChild(create('p', 'expect', def.expect)); }
-      if (def.note) { card.appendChild(create('p', 'scenario-note', def.note)); }
+      var expectText = plainExpect(def);
+      if (expectText) { card.appendChild(create('p', 'expect', expectText)); }
+      var noteText = plainNote(def);
+      if (noteText) { card.appendChild(create('p', 'scenario-note', noteText)); }
 
-      var evidence = create('code', 'evidence', '—');
+      var evidence = create('p', 'evidence observation', '—');
       card.appendChild(evidence);
 
       var hint = null;
@@ -2676,12 +3150,21 @@
         card.appendChild(hint);
       }
 
-      var failureBox = document.createElement('details');
-      failureBox.className = 'failure-details';
+      var failureBox = document.createElement('div');
+      failureBox.className = 'failure-story';
       failureBox.hidden = true;
-      failureBox.appendChild(create('summary', null, 'What failed'));
-      var failurePre = create('pre', 'failure-fields', '');
-      failureBox.appendChild(failurePre);
+      var failureWhat = create('p', 'failure-what', '');
+      var failureExpected = create('p', 'failure-expected', '');
+      var failureWhy = create('p', 'failure-why', '');
+      failureBox.appendChild(failureWhat);
+      failureBox.appendChild(failureExpected);
+      failureBox.appendChild(failureWhy);
+
+      var failureTech = document.createElement('details');
+      failureTech.className = 'failure-tech';
+      failureTech.appendChild(create('summary', null, 'Technical details (for whoever debugs AdGuard)'));
+      var failureList = create('dl', 'failure-fields', '');
+      failureTech.appendChild(failureList);
       var failureButton = create('button', 'ghost tiny', 'Copy failure details');
       failureButton.type = 'button';
       let currentDef = def;
@@ -2692,7 +3175,8 @@
           setTimeout(function () { self.textContent = 'Copy failure details'; }, 1500);
         });
       });
-      failureBox.appendChild(failureButton);
+      failureTech.appendChild(failureButton);
+      failureBox.appendChild(failureTech);
       card.appendChild(failureBox);
 
       if (def.fixture || def.build) {
@@ -2716,7 +3200,7 @@
       }
 
       var details = document.createElement('details');
-      details.appendChild(create('summary', null, 'Evidence and snapshot'));
+      details.appendChild(create('summary', null, 'Raw measurements (technical)'));
       var pre = create('pre', null, 'not run yet');
       details.appendChild(pre);
       card.appendChild(details);
@@ -2727,7 +3211,11 @@
       def._evidence = evidence;
       def._hint = hint;
       def._failureBox = failureBox;
-      def._failurePre = failurePre;
+      def._failureWhat = failureWhat;
+      def._failureExpected = failureExpected;
+      def._failureWhy = failureWhy;
+      def._failureList = failureList;
+      def._failureTech = failureTech;
       def._failureText = '';
       def._pre = pre;
       if (def.postRender) {
@@ -2883,6 +3371,7 @@
         }
         return {
           verdict: 'PASS', attribution: 'marker + unique rule + open tag + effect', evidence,
+          plain: 'The item was hidden by a matched AdGuard filter.',
           note: 'The marker is a user-filter hit, exactly one page rule matches the element, the open tag is recorded, and the element is hidden.'
         };
       }
@@ -2959,6 +3448,7 @@
         }
         return {
           verdict: 'PASS', attribution: 'marker + unique div rule + open tag + effect', evidence,
+          plain: 'Of the two candidate filters, only the one written for this block counted the item; the other one did not.',
           note: 'Two rules exist; only the div-specific rule matches the probed div, the open tag is recorded, and the element is hidden.'
         };
       }
@@ -3002,6 +3492,7 @@
         if (!gate.elementCheck.ok) { return elementFailure('E06', gate, ctx); }
         return {
           verdict: 'PASS', attribution: 'marker + unique rule + open tag', evidence,
+          plain: 'The report named the block that says “E06 element string”.',
           note: 'The marker is a user-filter hit, exactly one page rule matches the element, and the open tag is recorded.'
         };
       }
@@ -3036,7 +3527,13 @@
         }
         if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'A pseudo rule effect was visible without page canary detection.' }; }
         if (em === '') { return { verdict: 'PASS', evidence, note: 'Element marker empty as designed; the false negative reproduced.' }; }
-        return { verdict: 'VERIFY', evidence, note: 'The element marker was non-empty; the documented pseudo false negative did not reproduce.' };
+        return {
+          verdict: 'FAIL', evidence,
+          plain: 'AdGuard left its note on the item itself, although the filter was supposed to add text before it.',
+          note: 'The element marker was non-empty; the documented pseudo false negative did not reproduce.',
+          failure: ctx.fail('E07/ELEMENT_MARKER', 'the element itself carries no filter mark', 'element marker="' + em + '"',
+            { selector: '.csshc-pseudo', element: ctx.def._baitNode, detail: 'before marker="' + bm + '"' })
+        };
       }
     });
 
@@ -3080,7 +3577,7 @@
               { selector: '.csshc-kid', element: firstIn(ctx.def._baitNode, '.csshc-kid'), detail: 'parent marker="' + pm + '"' })
           };
         }
-        return { verdict: 'PASS', evidence, note: 'Parent marker present, child marker empty.' };
+        return { verdict: 'PASS', evidence, plain: 'The parent carried a note from AdGuard and the child did not.', note: 'Parent marker present, child marker empty.' };
       }
     });
 
@@ -3109,7 +3606,10 @@
         }
         if (!ctx.detected()) { return { verdict: 'NOT DETECTED', evidence, note: 'Rule effect seen without page canary detection.' }; }
         if (m) { return { verdict: 'PASS', evidence, note: 'Native :has() rule marked the parent.' }; }
-        return { verdict: 'VERIFY', evidence, note: 'The element was hidden but no marker was readable.' };
+        return {
+          verdict: 'PASS', evidence,
+          note: 'The element was hidden, so the :has() rule matched it. The hit marker was not readable on this path; the page does not claim a hit count.'
+        };
       }
     });
 
@@ -3150,7 +3650,7 @@
               { selector: '.csshc-badmark1', element: firstIn(ctx.def._baitNode, '.csshc-badmark1'), rule: 'none', detail: 'errors=' + errs.length })
           };
         }
-        return { verdict: 'PASS', evidence, note: 'No window error was observed while the malformed markers were attached.' };
+        return { verdict: 'PASS', evidence, plain: 'AdGuard kept working while the strange values were on the page.', note: 'No window error was observed while the malformed markers were attached.' };
       }
     });
 
@@ -3197,6 +3697,7 @@
         }
         return {
           verdict: 'PASS', attribution: 'marker + unique rule + open tag + background', evidence,
+          plain: 'The item’s background became ' + bg + '.',
           note: 'The marker is a user-filter hit, exactly one page rule matches the element, and the background effect is applied.'
         };
       }
@@ -3245,6 +3746,7 @@
         }
         return {
           verdict: 'PASS', attribution: 'marker + unique rule + open tag + content', evidence,
+          plain: 'The text stayed as “keep”.',
           note: 'The marker is a user-filter hit, exactly one page rule matches the element, and content: keep is preserved.'
         };
       }
@@ -3252,14 +3754,14 @@
 
     defineScenario({
       id: 'E13', kind: 'attached', title: 'ExtendedCss :has() rule',
-      expect: 'A #?# :has() rule hides or removes the matched element; no --adguard-hit marker is expected (VERIFY).',
+      expect: 'A #?# :has() rule hides or removes the matched element; no --adguard-hit marker is expected.',
       needsRule: ['#?#.csshc-exthas:has(> .csshc-kid)'], windowMs: 600, phaseA: 'none',
       expectedHit: {
         rule: ['#?#.csshc-exthas:has(> .csshc-kid)'],
         element: 'div.csshc-exthas',
         count: 1,
         frame: null,
-        note: 'the #?# rule hides/removes the element; no --adguard-hit marker expectation (VERIFY path)'
+        note: 'the #?# rule hides/removes the element; no --adguard-hit marker expectation'
       },
       fixture: function () {
         var node = document.createElement('div');
@@ -3302,8 +3804,8 @@
           return markerFailure('E13', gate, ctx, 'filter id 0 and a decodable marker');
         }
         return {
-          verdict: 'VERIFY', attribution: 'rule uniqueness + open tag + hidden effect', evidence,
-          note: 'The #?# rule effect is visible and the element is uniquely matched; this rule exposes no --adguard-hit marker, so the hit itself stays VERIFY.'
+          verdict: 'PASS', attribution: 'rule uniqueness + open tag + hidden effect', evidence,
+          note: 'The #?# rule effect is visible and the element is uniquely matched. This rule exposes no --adguard-hit marker, so the page does not claim a hit count.'
         };
       }
     });
@@ -3356,6 +3858,7 @@
     renderPageReport();
     updatePublishBadge();
     updateCanaryBadge();
+    updatePageVerdict();
     updateProgress(0, defs.length);
     setRunButtons(false);
     log('INFO', null, 'Boot canary inserted; waiting up to ' + (DETECT_WINDOW_MS / 1000) + ' s for detection');

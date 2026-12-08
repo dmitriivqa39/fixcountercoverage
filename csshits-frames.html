@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CssHitsCounter lab — frames and per-frame counting</title>
+<title>AdGuard page-change lab — pages inside pages</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/lab.css?v=13">
+<link rel="stylesheet" href="assets/lab.css?v=15">
 </head>
 <body data-lab-page="frames">
 
@@ -25,51 +25,49 @@
 <div class="container">
 
   <header class="page-head">
-    <h1>Frames and per-frame counting</h1>
+    <h1>Pages inside pages</h1>
     <p class="lede">
-      Each child owns its canary and ledger. F01 and F05 gate on the child’s canary, not the
-      parent’s. F02/F03 report whether the content script reaches srcdoc/about:blank; F04 is
-      a Filtering Log frame-column finding.
+      This page checks whether AdGuard acts inside embedded frames, and whether the right
+      frame is credited for what it did.
     </p>
     <p class="url-line">
       <span class="badge off" id="publish-badge">not published</span>
-      Results publish to <code>localStorage</code> on this origin after a run.
+      Results stay in this browser after a run.
       Add this page's rules, <strong>reload</strong>, then run once.
     </p>
   </header>
 
   <section class="card" aria-labelledby="status-title">
-    <h2 id="status-title">Counter status</h2>
+    <h2 id="status-title">Is AdGuard on this page?</h2>
     <div class="row">
-      <span class="label">Page raw canary</span>
-      <span class="value"><span class="badge warn" id="canary-badge">checking</span></span>
+      <span class="label">Was AdGuard here?</span>
+      <span class="value"><span class="badge warn" id="canary-badge">looking…</span></span>
     </div>
     <div class="row">
-      <span class="label">External insertions observed</span>
+      <span class="label">Times AdGuard put something back</span>
       <span class="value mono" id="ext-count">0</span>
     </div>
     <div class="row">
-      <span class="label">Last event</span>
+      <span class="label">Last thing that happened</span>
       <span class="value mono" id="last-event">—</span>
     </div>
-    <p class="sub mono" id="canary-via">no external reinsertion observed</p>
+    <p class="sub mono" id="canary-via">AdGuard has not been seen on this page.</p>
   </section>
 
   <section class="card setup-card" id="setup" aria-labelledby="prereq-title">
     <h2 id="prereq-title">Before you run</h2>
     <ol class="setup-list">
       <li>
-        <strong>Serve over http(s).</strong> A <code>file://</code> page gets no content
-        script; serve this folder with <code>python -m http.server 8000</code>.
-        <a href="index.html#prereq-title">Hub prerequisites</a>.
+        <strong>Open this page from the test site.</strong> Opening the file directly gives
+        AdGuard nothing to run on. <a href="index.html#prereq-title">Setup help</a>.
       </li>
       <li>
-        <strong>Enable hit statistics.</strong> Turn on “Send statistics for ad filters
-        usage” / “Help develop AdGuard filters” (Options → General → Miscellaneous), or keep
-        the Filtering Log window open. Reload after changing the setting or rules.
+        <strong>Turn on filter statistics.</strong> In AdGuard options, enable “Send
+        statistics for ad filters usage” or “Help develop AdGuard filters”, or keep the
+        Filtering Log open. Reload after changing it.
       </li>
       <li>
-        <strong>Rules this page needs (<span id="setup-rule-count">0</span>).</strong>
+        <strong>AdGuard filters for this page (advanced setup, <span id="setup-rule-count">0</span>).</strong>
         <div class="setup-rules">
           <div class="setup-rules-head">
             <button type="button" id="copy-all-rules">Copy all rules</button>
@@ -80,16 +78,16 @@
           </div>
           <div id="setup-rules"></div>
           <p class="sub">
-            Add to <strong>AdGuard → Filters → User rules</strong>, one per line, save, reload.
-            Full all-page reference: <a href="index.html#rules-title">hub rules</a>.
+            Add them in <strong>AdGuard → Filters → User rules</strong>, save, reload.
+            Full all-page reference: <a href="index.html#rules-title">hub filters</a>.
           </p>
 
-          <span class="sub" id="copy-status">Copy a rule or the page report with the buttons above.</span>
+          <span class="sub" id="copy-status">Copy a filter or the page report with the buttons above.</span>
           <textarea id="copy-fallback" class="raw" rows="4" readonly hidden></textarea>
         </div>
       </li>
       <li>
-        <strong>Reload and run once.</strong> One passive run per page load; reload between runs.
+        <strong>Reload and run once.</strong> One run per page load; reload between runs.
       </li>
     </ol>
   </section>
@@ -97,8 +95,8 @@
   <section class="card" aria-labelledby="suite-title">
     <h2 id="suite-title">F01–F05</h2>
     <p class="sub">
-      Same-origin child, srcdoc, about:blank, a frame-targeted hit, and an independent child
-      canary. Approx. 9 s with the counter detected.
+      A child page, a frame written inside the page, a frame the page writes itself, and which
+      frame is credited. About 9 s.
     </p>
     <div class="controls">
       <button type="button" id="run-suite">Run all</button>
@@ -109,37 +107,37 @@
     <div class="progress-wrap">
       <progress id="suite-progress" max="1" value="0">0 / 0</progress>
       <span id="progress-text">0 / 0</span>
-      <span class="sub" id="run-hint">One passive run per page load; reload between runs.</span>
+      <span class="sub" id="run-hint">One run per page load; reload between runs.</span>
     </div>
     <p class="headline off" id="page-verdict">No results yet.</p>
     <p class="sub" id="page-counts">0 total</p>
     <div id="scenarios"></div>
     <details id="event-log">
-      <summary>Event log (newest first, fixed 200-row pool)</summary>
+      <summary>Event log for debugging (newest first)</summary>
       <ol class="log" id="log-pool"></ol>
     </details>
   </section>
 
   <section class="card" aria-labelledby="report-title">
-    <h2 id="report-title">Page report JSON</h2>
+    <h2 id="report-title">Machine-readable report</h2>
     <details>
-      <summary>Current page payload</summary>
+      <summary>Current report data</summary>
       <pre id="page-json-pre">{}</pre>
     </details>
   </section>
 
   <footer>
     <p>
-      CssHitsCounter lab · frames page · static, no build, no external requests.
-      <a href="csshits-mechanics.html">← Mechanics</a> ·
-      next: <a href="csshits-modern.html">P7 hypotheses</a> ·
+      AdGuard page-change lab · frames page · static, no build, no external requests.
+      <a href="csshits-mechanics.html">← AdGuard limits</a> ·
+      next: <a href="csshits-modern.html">Pages that update themselves</a> ·
       child: <a href="csshits-frame.html">csshits-frame.html</a>
     </p>
   </footer>
 
 </div>
 
-<script src="assets/lab.js?v=13"></script>
+<script src="assets/lab.js?v=15"></script>
 <script>
 (function () {
   'use strict';
@@ -226,7 +224,7 @@
   }
 
   function inlineFrameHtml() {
-    var cssHref = new URL('assets/lab.css?v=13', location.href).href;
+    var cssHref = new URL('assets/lab.css?v=15', location.href).href;
     return '<!doctype html><html><head><meta charset="utf-8">' +
       '<link rel="stylesheet" href="' + cssHref + '"></head><body>' +
       '<div class="csshc-canary-raw" aria-hidden="true"></div>' +
@@ -413,13 +411,13 @@
               })
           };
         }
-        return { verdict: 'VERIFY', evidence, note: 'The child reported an unexpected selection sequence.' };
+        return { verdict: 'INFO', evidence, plain: 'The child page’s dropdown changed in a way this check does not recognise.', note: 'The child reported an unexpected selection sequence.' };
       }
     },
 
     {
       id: 'F02', kind: 'observation', title: 'srcdoc frame injection finding',
-      expect: 'Does the content script run in an about:srcdoc frame? VERIFY when the child canary detects; NOT DETECTED finding otherwise.',
+      expect: 'Does the content script run in an about:srcdoc frame? INFO when the child canary detects; NOT DETECTED finding otherwise.',
       windowMs: 2000, phaseA: 'none',
       build: function () { return null; },
       run: async function (ctx, result) {
@@ -431,13 +429,13 @@
         if (!(s.canary > 0)) {
           return { verdict: 'NOT DETECTED', evidence, note: 'No child canary reinsertion in the srcdoc frame: the content script is absent or late (finding).' };
         }
-        return { verdict: 'VERIFY', evidence, note: 'The srcdoc frame got a canary hit; injection timing is a finding, not a pass.' };
+        return { verdict: 'INFO', evidence, plain: 'AdGuard ran inside the frame written directly into the page' + (s.timing != null ? ' after ' + s.timing + ' ms' : '') + '. This is an observation, not a problem.', note: 'The srcdoc frame got a canary hit; injection timing is a finding, not a pass.' };
       }
     },
 
     {
       id: 'F03', kind: 'observation', title: 'about:blank injection timing',
-      expect: 'Does the content script reach an about:blank document written by the parent? VERIFY when detected; NOT DETECTED finding otherwise.',
+      expect: 'Does the content script reach an about:blank document written by the parent? INFO when detected; NOT DETECTED finding otherwise.',
       windowMs: 2000, phaseA: 'none',
       build: function () { return null; },
       run: async function (ctx, result) {
@@ -449,7 +447,7 @@
         if (!(s.canary > 0)) {
           return { verdict: 'NOT DETECTED', evidence, note: 'No child canary reinsertion after document.write: content-script injection timing is a finding.' };
         }
-        return { verdict: 'VERIFY', evidence, note: 'The about:blank frame got a canary hit; relative to document.write this remains a finding.' };
+        return { verdict: 'INFO', evidence, plain: 'AdGuard reached the frame the page wrote itself' + (s.timing != null ? ' after ' + s.timing + ' ms' : '') + '. This is an observation, not a problem.', note: 'The about:blank frame got a canary hit; relative to document.write this remains a finding.' };
       }
     },
 
@@ -523,6 +521,7 @@
         if (!gate.elementCheck.ok) { return ctx.elementFailure('F04', gate, ctx); }
         return {
           verdict: 'PASS', attribution: 'child-frame marker + unique rule + open tag', evidence,
+          plain: 'The report credited the action to the child frame it opened, not to the main page.',
           note: 'The child-frame marker is a user-filter hit, exactly one page rule matches the element, and the hit is attributed to the child frame URL ' + (frameUrl || '(unknown)') + '.'
         };
       }
@@ -568,7 +567,7 @@
         if (!s.childCanary) {
           return { verdict: 'NOT DETECTED', evidence, note: 'The child canary was not detected; independence was not exercised.' };
         }
-        return { verdict: 'PASS', evidence, note: 'The child detected from its own boot canary before any parent command; the parent delay was 1200 ms.' };
+        return { verdict: 'PASS', evidence, plain: 'The child page saw AdGuard before the main page sent anything.', note: 'The child detected from its own boot canary before any parent command; the parent delay was 1200 ms.' };
       }
     }
   ]);

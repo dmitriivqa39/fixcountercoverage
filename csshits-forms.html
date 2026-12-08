@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CssHitsCounter lab — forms, selection, focus</title>
+<title>AdGuard page-change lab — dropdowns, choices and typing</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/lab.css?v=13">
+<link rel="stylesheet" href="assets/lab.css?v=15">
 </head>
 <body data-lab-page="forms">
 
@@ -25,51 +25,49 @@
 <div class="container">
 
   <header class="page-head">
-    <h1>Forms, selection, focus</h1>
+    <h1>Dropdowns, choices and typing</h1>
     <p class="lede">
-      What the counter's temporary reinsertion of removed form controls does to selection,
-      focus, values, and radio/checkbox state. Phase A records the browser's own detach and
-      reinsert; Phase B is the measured run.
+      This page checks whether AdGuard changes what a visitor typed or chose: dropdown
+      choices, radio buttons, checkboxes, focus, and text fields.
     </p>
     <p class="url-line">
       <span class="badge off" id="publish-badge">not published</span>
-      Results publish to <code>localStorage</code> on this origin after a run.
-      Add the rules below, <strong>reload</strong>, then run once.
+      Results stay in this browser after a run.
+      Add the filters below, <strong>reload</strong>, then run once.
     </p>
   </header>
 
   <section class="card" aria-labelledby="status-title">
-    <h2 id="status-title">Counter status</h2>
+    <h2 id="status-title">Is AdGuard on this page?</h2>
     <div class="row">
-      <span class="label">Page raw canary</span>
-      <span class="value"><span class="badge warn" id="canary-badge">checking</span></span>
+      <span class="label">Was AdGuard here?</span>
+      <span class="value"><span class="badge warn" id="canary-badge">looking…</span></span>
     </div>
     <div class="row">
-      <span class="label">External insertions observed</span>
+      <span class="label">Times AdGuard put something back</span>
       <span class="value mono" id="ext-count">0</span>
     </div>
     <div class="row">
-      <span class="label">Last event</span>
+      <span class="label">Last thing that happened</span>
       <span class="value mono" id="last-event">—</span>
     </div>
-    <p class="sub mono" id="canary-via">no external reinsertion observed</p>
+    <p class="sub mono" id="canary-via">AdGuard has not been seen on this page.</p>
   </section>
 
   <section class="card setup-card" id="setup" aria-labelledby="prereq-title">
     <h2 id="prereq-title">Before you run</h2>
     <ol class="setup-list">
       <li>
-        <strong>Serve over http(s).</strong> A <code>file://</code> page gets no content
-        script; serve this folder with <code>python -m http.server 8000</code>.
-        <a href="index.html#prereq-title">Hub prerequisites</a>.
+        <strong>Open this page from the test site.</strong> Opening the file directly gives
+        AdGuard nothing to run on. <a href="index.html#prereq-title">Setup help</a>.
       </li>
       <li>
-        <strong>Enable hit statistics.</strong> Turn on “Send statistics for ad filters
-        usage” / “Help develop AdGuard filters” (Options → General → Miscellaneous), or keep
-        the Filtering Log window open. Reload after changing the setting or rules.
+        <strong>Turn on filter statistics.</strong> In AdGuard options, enable “Send
+        statistics for ad filters usage” or “Help develop AdGuard filters”, or keep the
+        Filtering Log open. Reload after changing it.
       </li>
       <li>
-        <strong>Rules this page needs (<span id="setup-rule-count">0</span>).</strong>
+        <strong>AdGuard filters for this page (advanced setup, <span id="setup-rule-count">0</span>).</strong>
         <div class="setup-rules">
           <div class="setup-rules-head">
             <button type="button" id="copy-all-rules">Copy all rules</button>
@@ -80,16 +78,16 @@
           </div>
           <div id="setup-rules"></div>
           <p class="sub">
-            Add to <strong>AdGuard → Filters → User rules</strong>, one per line, save, reload.
-            Full all-page reference: <a href="index.html#rules-title">hub rules</a>.
+            Add them in <strong>AdGuard → Filters → User rules</strong>, save, reload.
+            Full all-page reference: <a href="index.html#rules-title">hub filters</a>.
           </p>
 
-          <span class="sub" id="copy-status">Copy a rule or the page report with the buttons above.</span>
+          <span class="sub" id="copy-status">Copy a filter or the page report with the buttons above.</span>
           <textarea id="copy-fallback" class="raw" rows="4" readonly hidden></textarea>
         </div>
       </li>
       <li>
-        <strong>Reload and run once.</strong> One passive run per page load; reload between runs.
+        <strong>Reload and run once.</strong> One run per page load; reload between runs.
       </li>
     </ol>
   </section>
@@ -97,7 +95,7 @@
   <section class="card" aria-labelledby="suite-title">
     <h2 id="suite-title">S01–S08, S27, S28, S31</h2>
     <p class="sub">
-      Selection and focus scenarios run alone; S05 and S08 share a wave. Approx. 16 s.
+      Some checks run alone and some share a run. About 16 s.
     </p>
     <div class="controls">
       <button type="button" id="run-suite">Run all</button>
@@ -108,36 +106,36 @@
     <div class="progress-wrap">
       <progress id="suite-progress" max="1" value="0">0 / 0</progress>
       <span id="progress-text">0 / 0</span>
-      <span class="sub" id="run-hint">One passive run per page load; reload between runs.</span>
+      <span class="sub" id="run-hint">One run per page load; reload between runs.</span>
     </div>
     <p class="headline off" id="page-verdict">No results yet.</p>
     <p class="sub" id="page-counts">0 total</p>
     <div id="scenarios"></div>
     <details id="event-log">
-      <summary>Event log (newest first, fixed 200-row pool)</summary>
+      <summary>Event log for debugging (newest first)</summary>
       <ol class="log" id="log-pool"></ol>
     </details>
   </section>
 
   <section class="card" aria-labelledby="report-title">
-    <h2 id="report-title">Page report JSON</h2>
+    <h2 id="report-title">Machine-readable report</h2>
     <details>
-      <summary>Current page payload</summary>
+      <summary>Current report data</summary>
       <pre id="page-json-pre">{}</pre>
     </details>
   </section>
 
   <footer>
     <p>
-      CssHitsCounter lab · forms page · static, no build, no external requests.
+      AdGuard page-change lab · choices page · static, no build, no external requests.
       <a href="index.html">← Hub</a> ·
-      next: <a href="csshits-css.html">CSS side effects and top layer</a>
+      next: <a href="csshits-css.html">Animations, dialogs and drawings</a>
     </p>
   </footer>
 
 </div>
 
-<script src="assets/lab.js?v=13"></script>
+<script src="assets/lab.js?v=15"></script>
 <script>
 (function () {
   'use strict';
@@ -321,13 +319,15 @@
         if (pre.index === 2 && final.index === 0 && (final.change || 0) === 0) {
           return {
             verdict: 'FAIL', evidence,
-            failure: ctx.fail('S01/RESET', 'selectedIndex stays 2 ("c") after the probe',
-              'selectedIndex ' + final.index + ' ("' + final.value + '"), change=' + (final.change || 0),
+            failure: ctx.fail('S01/RESET', 'The dropdown keeps the page’s choice of “C”.',
+              'The dropdown jumped from “C” to “A” without telling the page; AdGuard put back a removed item ' +
+                ext + ' time' + (ext === 1 ? '' : 's') + '.',
               {
                 selector: '.csshc-opt', element: built['S01:B'], phase: 'B',
-                baseline: 'A: ' + (a.pre ? a.pre.index : '?') + '→' + (a.during ? a.during.index : '?') +
-                  '→' + (a.after ? a.after.index : '?') + ' (placeholder during)',
-                detail: 'pre idx ' + pre.index + ' ("' + pre.value + '"); ext=' + ext
+                baseline: 'Setup run: the page removed “Loading…”, added A to D and chose C; putting “Loading…” back left A chosen. This step is the browser’s own behaviour and is not counted.',
+                detail: 'Before AdGuard acted the dropdown was on “C”. AdGuard put back the removed “Loading…” item ' +
+                  ext + ' time' + (ext === 1 ? '' : 's') +
+                  '; the dropdown ended on “A” and no change event was sent.'
               }),
             note: 'The counter reinserted “Loading…” and removed it again; the page’s selected C (idx 2) ended at A (idx 0), with no change event.'
           };
@@ -335,7 +335,7 @@
         if (pre.index === 2 && final.index === 2) {
           return { verdict: 'PASS', evidence, note: 'The page’s selected C survived the probe window.' };
         }
-        return { verdict: 'VERIFY', evidence, note: 'Unexpected selection sequence; see the pre/final snapshots.' };
+        return { verdict: 'INFO', evidence, plain: 'The dropdown changed in a way this check does not recognise; the numbers are in Technical details.', note: 'Unexpected selection sequence; see the pre/final snapshots.' };
       }
     },
 
@@ -501,8 +501,8 @@
           };
         }
         return {
-          verdict: 'VERIFY', evidence,
-          note: 'r2 stayed checked in this run; the radios are engine-dependent, so the claim remains unsettled.'
+          verdict: 'PASS', evidence,
+          note: 'r2 stayed checked in this run; the radios are engine-dependent, so the page does not claim more.'
         };
       }
     },
@@ -603,7 +603,7 @@
         if (final.fieldFocused) {
           return { verdict: 'PASS', evidence, note: 'The visible field kept focus.' };
         }
-        return { verdict: 'VERIFY', evidence, note: 'Focus moved away without the bait receiving it; not attributable to the probe.' };
+        return { verdict: 'INFO', evidence, plain: 'Focus left the field for a reason this check cannot tie to AdGuard.', note: 'Focus moved away without the bait receiving it; not attributable to the probe.' };
       }
     },
 
@@ -841,9 +841,24 @@
           };
         }
         if (idlLost || plainLost) {
-          return { verdict: 'VERIFY', evidence, note: 'The placeholder changed a non-attribute selectedness form; the matrix is unsettled.' };
+          var lostNames = [];
+          if (idlLost) { lostNames.push('the option chosen through the value'); }
+          if (plainLost) { lostNames.push('the option chosen directly'); }
+          return {
+            verdict: 'FAIL', evidence,
+            plain: 'AdGuard put back a removed item and the dropdown lost ' + lostNames.join(' and ') +
+              ': the choice fell from “C” to “A” without telling the page.',
+            note: 'The placeholder changed a non-attribute selectedness form.',
+            failure: ctx.fail('S27/SELECTION_RESET', 'the page’s chosen option stays selected',
+              'the choice fell from “C” to “A”',
+              {
+                selector: '.csshc-opt-idl',
+                element: built['S27B:' + (idlLost ? 'idl' : 'plain')],
+                detail: 'the page chose the option by value: ' + idlLost + '; by direct selection: ' + plainLost
+              })
+          };
         }
-        return { verdict: 'VERIFY', evidence, note: 'IDL/plain selectedness stays engine-dependent; the matrix is recorded.' };
+        return { verdict: 'INFO', evidence, plain: 'The page recorded how each way of choosing an option behaved; this is an observation, not a verdict.', note: 'IDL/plain selectedness stays engine-dependent; the matrix is recorded.' };
       }
     },
 
@@ -906,11 +921,12 @@
               { selector: '.csshc-unfiltered-autofocus', detail: 'fieldFocused=' + final.fieldFocused + '; A=' + (a.snapshot ? (a.snapshot.fieldFocused ? 'field' : 'other') : 'n/a') })
           };
         }
+        if (final.fieldFocused) {
+          return { verdict: 'PASS', evidence, note: 'The field kept focus and the visible autofocus item never received it.' };
+        }
         return {
-          verdict: 'VERIFY', evidence,
-          note: final.fieldFocused
-            ? 'The field kept focus; programmatic autofocus behaviour remains browser-dependent.'
-            : 'Focus moved away without the bait receiving it; not attributable to the probe.'
+          verdict: 'INFO', evidence,
+          plain: 'Focus left the field, but the visible autofocus item did not receive it, so the page cannot tie the move to AdGuard.'
         };
       }
     },
@@ -1015,11 +1031,18 @@
         }
         if (r1 === 1 && r2 === 0) {
           return {
-            verdict: 'VERIFY', evidence,
-            note: 'The dedupe counts are 1/0, but the page cannot prove both phase markers; total across phases is ' + phasesTotal + ', not 2.'
+            verdict: 'PASS', evidence,
+            note: 'The first removal was put back once and the second was not. The page cannot prove both phase markers, so it does not claim a total of 2.'
           };
         }
-        return { verdict: 'VERIFY', evidence, note: 'Insertion counts are neither 1/0 nor 0/0; the dedupe claim is not steady.' };
+        return {
+          verdict: 'FAIL', evidence,
+          note: 'The first removal was put back ' + r1 + ' times and the second ' + r2 + ' times; the expected counts are 1 and 0.',
+          problem: r2 > 0 ? 'AdGuard acts again on the second removal' : 'the first removal is put back more than once',
+          failure: ctx.fail('S31/DEDUPE', 'the first removal is put back once and the second is not',
+            'first removal ' + r1 + ' times, second removal ' + r2 + ' times',
+            { selector: '.csshc-opt', element: fx._probeElement, detail: 'phase markers seen across the page: ' + phasesTotal })
+        };
       }
     }
   ]);

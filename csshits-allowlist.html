@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CssHitsCounter lab — allowlist / pause protection</title>
+<title>AdGuard page-change lab — paused or excepted pages</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/lab.css?v=13">
+<link rel="stylesheet" href="assets/lab.css?v=15">
 </head>
 <body data-lab-page="allowlist">
 
@@ -25,57 +25,56 @@
 <div class="container">
 
   <header class="page-head">
-    <h1>Allowlist / pause protection</h1>
+    <h1>Paused or excepted pages</h1>
     <p class="lede">
-      This page tests whether <code>CssHitsCounter</code> touches a page it must leave
-      alone. The control is hidden by a lab rule while filtering is on; when it is visible,
-      the page is allowlisted or protection is paused. A rule-free canary proves whether the
-      counter still ran, and a placeholder select records the damage.
+      If this page is paused or in your exceptions list, AdGuard must not touch it at all.
+      This page checks that. A test item is hidden while AdGuard is filtering; if the page is
+      paused or excepted, the test item appears. The page then watches for any change AdGuard
+      makes.
     </p>
     <p class="url-line">
       <span class="badge off" id="publish-badge">not published</span>
-      Results publish to <code>localStorage</code> on this origin after a run.
+      Results stay in this browser after a run.
       Choose one setup below, <strong>reload</strong>, then run once.
     </p>
   </header>
 
   <section class="card" aria-labelledby="status-title">
-    <h2 id="status-title">Counter status</h2>
+    <h2 id="status-title">Is AdGuard on this page?</h2>
     <div class="row">
-      <span class="label">Page raw canary</span>
-      <span class="value"><span class="badge warn" id="canary-badge">checking</span></span>
+      <span class="label">Was AdGuard here?</span>
+      <span class="value"><span class="badge warn" id="canary-badge">looking…</span></span>
     </div>
     <div class="row">
-      <span class="label">External insertions observed</span>
+      <span class="label">Times AdGuard put something back</span>
       <span class="value mono" id="ext-count">0</span>
     </div>
     <div class="row">
-      <span class="label">Last event</span>
+      <span class="label">Last thing that happened</span>
       <span class="value mono" id="last-event">—</span>
     </div>
-    <p class="sub mono" id="canary-via">no external reinsertion observed</p>
+    <p class="sub mono" id="canary-via">AdGuard has not been seen on this page.</p>
   </section>
 
   <section class="card setup-card" id="setup" aria-labelledby="prereq-title">
     <h2 id="prereq-title">Before you run</h2>
     <ol class="setup-list">
       <li>
-        <strong>Serve over http(s).</strong> A <code>file://</code> page gets no content
-        script; serve this folder with <code>python -m http.server 8000</code>.
-        <a href="index.html#prereq-title">Hub prerequisites</a>.
+        <strong>Open the page over the web.</strong> Opening the file directly gives AdGuard
+        nothing to run on. <a href="index.html#prereq-title">Setup help</a>.
       </li>
       <li>
-        <strong>Enable hit statistics.</strong> Turn on “Send statistics for ad filters
-        usage” / “Help develop AdGuard filters” (Options → General → Miscellaneous), or keep
-        the Filtering Log window open. Reload after changing the setting or rules.
-        Statistics must be <strong>on</strong> for the pause-protection FAIL case and
-        <strong>off</strong> for the statistics-off silence case.
+        <strong>Turn on filter statistics.</strong> In AdGuard options, enable “Send
+        statistics for ad filters usage” or “Help develop AdGuard filters”, or keep the
+        Filtering Log open. Reload after changing it. Statistics must be on for the
+        paused-page check and off for the “statistics off” check.
       </li>
       <li>
-        <strong>Rules this page needs (<span id="setup-rule-count">0</span>).</strong>
+        <strong>AdGuard filters for this page (advanced setup,
+        <span id="setup-rule-count">0</span>).</strong>
         <div class="setup-rules">
           <div class="setup-rules-head">
-            <button type="button" id="copy-all-rules">Copy all rules</button>
+            <button type="button" id="copy-all-rules">Copy all filters</button>
             <span class="sub">
               Host <code id="setup-rule-host">localhost</code> — no port; use
               <code>localhost</code> locally or <code>dmitriivqa39.github.io</code> on Pages.
@@ -83,11 +82,11 @@
           </div>
           <div id="setup-rules"></div>
           <p class="sub">
-            Add to <strong>AdGuard → Filters → User rules</strong>, one per line, save, reload.
-            Full all-page reference: <a href="index.html#rules-title">hub rules</a>.
+            Add them in <strong>AdGuard → Filters → User rules</strong>, save, reload.
+            Full list: <a href="index.html#rules-title">hub filters</a>.
           </p>
 
-          <span class="sub" id="copy-status">Copy a rule or the page report with the buttons above.</span>
+          <span class="sub" id="copy-status">Copy a filter or the page report with the buttons above.</span>
           <textarea id="copy-fallback" class="raw" rows="4" readonly hidden></textarea>
         </div>
       </li>
@@ -95,36 +94,41 @@
         <strong>Choose one setup, reload, then run once.</strong>
         <ul>
           <li>
-            <strong>Allowlist this origin</strong> (add <code>localhost</code> /
-            <code>dmitriivqa39.github.io</code> to the Allowlist, or add a
-            <code>@@||HOST^$document</code> user rule): the control is visible and the
-            counter must not run → <strong>NO ACTIVITY</strong>.
+            <strong>Put this page in the exceptions list</strong> (or add a document
+            exception): the test item appears and AdGuard must not change the page. The card
+            should say AdGuard did not touch it.
           </li>
           <li>
-            <strong>Pause protection</strong> (the popup’s Pause button or the per-site
-            switch, so <code>adguard-disabled=true</code>): the control is visible and the
-            counter must not run → the #3686 defect makes it <strong>FAIL</strong>.
+            <strong>Pause protection for this page</strong>: the test item appears and AdGuard
+            must not change the page. If it still does, the card says so.
+            <span class="sub">This failure is only valid with the AdGuard filters above
+            installed. Without them the test item stays visible on a healthy build, and a
+            working AdGuard still puts back removed items, so the page cannot tell “no filters”
+            from “filtering off”. Paste the filters first, reload; if the test item is still
+            visible after that, filtering really is off for this page and the failure is the
+            #3686 defect.</span>
           </li>
           <li>
-            <strong>Turn statistics off</strong> and also allowlist this origin or pause
-            protection, so the control stays visible: → <strong>NO ACTIVITY</strong>.
+            <strong>Turn statistics off</strong> and also pause or except the page, so the
+            test item appears: AdGuard should not touch the page.
           </li>
           <li>
-            If the control stays hidden, filtering is still on for this page:
-            <strong>SETUP</strong> asks you to pause or allowlist first. Nothing is judged.
+            If the test item stays hidden, AdGuard is still filtering this page. The card says
+            this check is not set up yet, and nothing is judged. On a filtered page AdGuard is
+            expected to put back removed items — that is the #3684 behaviour the other pages
+            cover — and this check is judged only after the page is paused or excepted.
           </li>
         </ul>
-        One passive run per page load; reload between runs.
+        One run per page load; reload between runs.
       </li>
     </ol>
   </section>
 
   <section class="card" aria-labelledby="suite-title">
-    <h2 id="suite-title">A01 — counter on an unfiltered page</h2>
+    <h2 id="suite-title">A01 — AdGuard on a paused or excepted page</h2>
     <p class="sub">
-      One passive run: Phase A records the browser’s own placeholder reset, then Phase B
-      waits 1.2 s for the counter to reinsert the rule-free canary or the detached
-      placeholder. Approx. 5 s including the 3 s canary wait.
+      One run: the page first records what the browser does on its own, then waits 1.2 s
+      for AdGuard to change the page. About 5 s.
     </p>
     <div class="controls">
       <button type="button" id="run-suite">Run all</button>
@@ -135,123 +139,116 @@
     <div class="progress-wrap">
       <progress id="suite-progress" max="1" value="0">0 / 0</progress>
       <span id="progress-text">0 / 0</span>
-      <span class="sub" id="run-hint">One passive run per page load; reload between runs.</span>
+      <span class="sub" id="run-hint">One run per page load; reload between runs.</span>
     </div>
     <p class="headline off" id="page-verdict">No results yet.</p>
     <p class="sub" id="page-counts">0 total</p>
     <div id="scenarios"></div>
     <details id="event-log">
-      <summary>Event log (newest first, fixed 200-row pool)</summary>
+      <summary>Event log for debugging (newest first)</summary>
       <ol class="log" id="log-pool"></ol>
     </details>
   </section>
 
   <section class="card" aria-labelledby="states-title">
-    <h2 id="states-title">Scenario states</h2>
+    <h2 id="states-title">What the result means</h2>
     <p>
-      The page decides from three page-observable signals only: the control’s computed
-      visibility, whether the rule-free canary (or any external reinsertion) was observed,
-      and the select’s <code>pre</code>/<code>final</code> index plus <code>change</code>
-      count.
+      The page can see three things: whether the test item is hidden (AdGuard is still
+      filtering), whether AdGuard put anything back, and whether the dropdown choice changed.
     </p>
     <div class="table-wrap">
       <table>
         <thead>
           <tr>
-            <th>Control <code>.csshc-ctl</code></th>
-            <th>Rule-free canary / external reinsertion</th>
-            <th>Select <code>pre → final</code>, <code>change</code></th>
-            <th>A01 verdict</th>
+            <th>Test item</th>
+            <th>What AdGuard did</th>
+            <th>Dropdown choice</th>
+            <th>Result</th>
           </tr>
         </thead>
         <tbody>
           <tr>
             <td>hidden</td>
-            <td>any</td>
-            <td>any</td>
-            <td><strong>SETUP</strong> — filtering is still on for this page; pause protection or add the origin to the Allowlist, then reload. Not FAIL, not PASS.</td>
+            <td>anything</td>
+            <td>anything</td>
+            <td><strong>Not set up</strong> — AdGuard is still filtering this page. Pause it or add it to the exceptions list, reload, and run again. Nothing is judged. On a filtered page AdGuard is expected to put back removed items (#3684, covered by the other pages); this check is judged only after the page is paused or excepted.</td>
           </tr>
           <tr>
             <td>visible</td>
-            <td>reinserted (any count)</td>
-            <td>any</td>
-            <td><strong>FAIL</strong> — <code>A01/COUNTER_ON_UNFILTERED_PAGE</code>; expected 0 insertions, actual count/timings and the select reset are in the failure block.</td>
+            <td>put something back</td>
+            <td>anything</td>
+            <td><strong>Broken</strong> — AdGuard changed a page it was told to leave alone. The story above says what it did. Only valid with the AdGuard filters installed: without them the test item stays visible on a healthy build, the page cannot tell “no filters” from “filtering off”, and a working AdGuard still puts things back. Paste the filters, reload; if the test item is still visible after that, filtering really is off and this is the #3686 defect.</td>
           </tr>
           <tr>
             <td>visible</td>
-            <td>none</td>
-            <td><code>pre = final</code>, <code>change = 0</code></td>
-            <td><strong>NO ACTIVITY</strong> (INFO, never PASS) — expected silence when the origin is allowlisted or statistics are off; the page cannot read the extension’s statistics setting.</td>
+            <td>nothing</td>
+            <td>unchanged</td>
+            <td><strong>AdGuard did not touch this page</strong> — good if you set it up that way, but not proof the feature was on.</td>
           </tr>
           <tr>
             <td>visible</td>
-            <td>none</td>
-            <td>untouched</td>
-            <td><strong>NOT DETECTED</strong> over <code>file://</code> — no content script, the normal extension-absent result.</td>
+            <td>nothing</td>
+            <td>not checked</td>
+            <td><strong>AdGuard did not run here</strong> — this happens when the page is opened as a local file, so nothing was checked.</td>
           </tr>
         </tbody>
       </table>
     </div>
     <p class="note info">
-      <strong>Honesty rule.</strong> “No counter ran” is not proof that the statistics
-      setting is off. An allowlisted origin and statistics-off both look like silence to the
-      page, so that state is reported as NO ACTIVITY and is not allowed to become PASS.
-      Only an external reinsertion of a ledgered node is detection. Over http(s) the page
-      also cannot prove that an absent extension is absent rather than silent, so that case
-      shares NO ACTIVITY; over <code>file://</code> no content script is possible and the
-      result is NOT DETECTED.
+      <strong>Honesty rule.</strong> “AdGuard did not touch this page” is not proof that
+      filter statistics are off: a page in the exceptions list and statistics off look the
+      same from here. Only AdGuard actually putting something back is a sign that it ran. On
+      a local file AdGuard cannot run at all, so that case says AdGuard did not run here.
     </p>
   </section>
 
   <section class="card" aria-labelledby="issue-title">
     <h2 id="issue-title">Why this page exists</h2>
     <p>
-      Issue #3686 reports that the counter bypasses the Allowlist / Pause Protection and
-      still mutates the live DOM. The measured AdGuard 5.6.2.9 behaviour is split:
+      Issue #3686 says AdGuard changes pages it should leave alone. On AdGuard 5.6.2.9 we
+      saw two different results:
     </p>
     <ul>
       <li>
-        <strong>Allowlisted origin, statistics on:</strong> the counter never starts — no
-        canary reinsertion, no marker, the select is untouched. A01 reports NO ACTIVITY
-        (INFO) when it is served over http(s).
+        <strong>Page in the exceptions list, statistics on:</strong> AdGuard never touched
+        the page — nothing was put back and the dropdown did not change.
       </li>
       <li>
-        <strong>Protection paused, statistics on:</strong> no rules apply (the control is
-        visible), yet the counter runs: the rule-free canary and the detached placeholder
-        are reinserted about every 100 ms, and the select resets from the page’s selected C
-        to A with no <code>change</code> event. A01 reports FAIL.
+        <strong>Protection paused, statistics on:</strong> the filters stop applying (the
+        test item appears), but AdGuard still puts back removed items: the test item about
+        every 100 ms, and the removed “Loading…” item in the dropdown. The dropdown jumps
+        from “c” to “a”, and the page is told nothing.
       </li>
       <li>
-        <strong>Statistics off:</strong> the counter does not start, so the page is silent;
-        pause or allowlist the origin first so the control is visible and A01 can report
-        NO ACTIVITY.
+        <strong>Statistics off:</strong> AdGuard does not run, so the page is silent. Pause
+        or except the page first so the test item appears and the check can run.
       </li>
     </ul>
     <p class="sub">
-      The FAIL card is the #3686 signature. The page is a detector, not a version-specific
-      hard-coded reproducer: it reports what the extension in front of it actually does.
+      The broken card is the #3686 problem. This page reports what the AdGuard build in front
+      of it actually does, not a fixed result.
     </p>
   </section>
 
   <section class="card" aria-labelledby="report-title">
-    <h2 id="report-title">Page report JSON</h2>
+    <h2 id="report-title">Machine-readable report</h2>
     <details>
-      <summary>Current page payload</summary>
+      <summary>Current report data</summary>
       <pre id="page-json-pre">{}</pre>
     </details>
   </section>
 
   <footer>
     <p>
-      CssHitsCounter lab · allowlist / pause protection page · static, no build, no external
+      AdGuard page-change lab · paused pages · static, no build, no external
       requests. <a href="index.html">← Hub</a> ·
-      prev: <a href="csshits-modern.html">P7 hypotheses</a>
+      prev: <a href="csshits-modern.html">Pages that update themselves</a>
     </p>
   </footer>
 
 </div>
 
-<script src="assets/lab.js?v=13"></script>
+<script src="assets/lab.js?v=15"></script>
 <script>
 (function () {
   'use strict';
@@ -342,7 +339,7 @@
         // page is allowlisted, paused, or the extension is absent.
         control = document.createElement('div');
         control.className = 'csshc-ctl';
-        control.textContent = 'filtering control';
+        control.textContent = 'test item';
         return control;
       },
       run: async function (ctx, result) {
@@ -479,47 +476,44 @@
           return {
             verdict: 'SETUP',
             evidence: evidence,
-            note: 'Filtering is still ON for this page: the control is hidden. Pause protection for this origin, or add it to the Allowlist, then reload. Nothing is being judged yet.'
+            note: 'AdGuard is still filtering this page: the test item is hidden. Pause protection for this page or add it to the exceptions list, then reload. Nothing is judged yet. On a filtered page AdGuard is expected to put back removed items — that is the #3684 behaviour the other pages cover — and this check is judged only after the page is paused or excepted.'
           };
         }
 
         if (detected || external > 0) {
-          var actual = external + ' external reinsertion' + (external === 1 ? '' : 's') +
-            ' (rule-free canary ' + (b.canaryInsertions || 0) +
-            ', select ' + (b.selectExternal || 0) + ')' +
-            (raw.insertions ? '; page raw canary ' + raw.insertions : '') +
-            '; ' + formatTimeline('canary', canaryInfo) +
-            '; ' + formatTimeline('select', selectInfo) +
-            '; select idx ' + preIdx + ' ("' + preVal + '") → ' + finalIdx + ' ("' + finalVal + '")' +
-            '; change=' + change;
-          if (!external && raw.insertions) {
-            actual += '; no scenario probe was reinserted in this window, but the page raw canary was';
-          }
-          if (!external && !raw.insertions && phaseAEcho) {
-            actual += '; no scenario probe was reinserted in this window, but the counter was detected in Phase A (echo=' + phaseAEcho + ')';
-          }
+          var moved = preVal !== finalVal;
+          var dropdown = moved
+            ? 'the dropdown jumped from “' + preVal + '” to “' + finalVal + '”'
+            : 'the dropdown ended on the same item, “' + finalVal + '”';
+          var told = change === 0
+            ? ', and the page was told nothing.'
+            : (change === 1 ? ', and the page was told once.' : ', and the page was told ' + change + ' times.');
+          var actual = 'AdGuard put back a removed test item ' + (b.canaryInsertions || 0) +
+            ' time' + ((b.canaryInsertions || 0) === 1 ? '' : 's') +
+            ' and the removed “Loading…” item ' + (b.selectExternal || 0) +
+            ' time' + ((b.selectExternal || 0) === 1 ? '' : 's') +
+            '; ' + dropdown + told;
           return {
             verdict: 'FAIL',
             evidence: evidence,
-            note: 'The counter ran on a page where filtering is allowlisted or paused and mutated the live DOM: the rule-free canary and/or the detached placeholder were reinserted and the selection reset without a change event. This is the #3686 signature.',
+            note: 'AdGuard touched a page where protection is paused or the page is in the exceptions list. Valid only with the AdGuard filters installed: without them the test item stays visible on a healthy build, the page cannot tell “no filters” from “filtering off”, and a working AdGuard still puts things back. Paste the filters first and reload; if the test item is still visible after that, filtering really is off for this page and this is the #3686 defect.',
             failure: ctx.fail('A01/COUNTER_ON_UNFILTERED_PAGE',
-              '0 external reinsertions; select stays at idx 2 ("c") with change=0',
+              'AdGuard does not change a page that is paused or in the exceptions list.',
               actual,
               {
                 selector: '.csshc-canary-raw',
                 element: b.canaryElement || 'div.csshc-canary-raw',
-                rule: 'none — the canary has no rule',
+                rule: 'none — the test item has no AdGuard filter',
                 phase: 'B',
-                baseline: 'Phase A: placeholder removed, A–D appended, C selected; reinserted → idx ' +
-                  (a.during ? a.during.index : '?') + ', removed → idx ' +
-                  (a.after ? a.after.index : '?') + ' (page-owned, no counter)',
-                detail: 'control display=' + display +
-                  '; boot canary insertions=' + (raw.insertions || 0) +
-                  '; phaseA echo=' + phaseAEcho +
-                  '; scenario external=' + external +
-                  '; ' + formatTimeline('canary', canaryInfo) +
-                  '; ' + formatTimeline('select', selectInfo) +
-                  '; select change=' + change
+                baseline: 'Setup run: the page removed the “Loading…” item, added A to D and chose C; putting the removed item back left A chosen. This step is the browser’s own behaviour and is not counted.',
+                detail: 'The test item was ' + (visible ? 'visible' : 'hidden') +
+                  '. Before the run AdGuard had put something back ' + (raw.insertions || 0) +
+                  ' time' + ((raw.insertions || 0) === 1 ? '' : 's') +
+                  '. In the run it put the test item back ' + (b.canaryInsertions || 0) +
+                  ' time' + ((b.canaryInsertions || 0) === 1 ? '' : 's') +
+                  ' and the dropdown item ' + (b.selectExternal || 0) +
+                  ' time' + ((b.selectExternal || 0) === 1 ? '' : 's') +
+                  '; the dropdown ended on “' + finalVal + '”.'
               })
           };
         }
@@ -528,14 +522,14 @@
           return {
             verdict: 'NOT DETECTED',
             evidence: evidence,
-            note: 'file:// pages get no content script; this is the normal extension-absent result.'
+            note: 'A page opened as a local file gets no AdGuard; this is the normal result.'
           };
         }
 
         return {
           verdict: 'NO ACTIVITY',
           evidence: evidence,
-          note: 'No counter activity was observed. The page cannot read the extension’s statistics setting, so this is expected silence (allowlisted origin, paused protection, or statistics off), not proof that the counter is off or on.'
+          note: 'AdGuard did not touch this page. The page cannot read AdGuard’s statistics setting, so this is expected silence (page in the exceptions list, protection paused, or statistics off), not proof that AdGuard is off or on.'
         };
       }
     }

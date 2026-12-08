@@ -200,8 +200,9 @@ pre code { background: transparent; border: 0; padding: 0; color: inherit; }
   background: #f7f9fc;
   border: 1px solid var(--border);
   border-radius: 6px;
-  font-family: var(--mono);
-  font-size: .78rem;
+  font-family: inherit;
+  font-size: .88rem;
+  line-height: 1.45;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
@@ -1168,27 +1169,67 @@ x-csshc-child {
   border-color: #f5c9c4;
 }
 
-.failure-details {
-  border-color: #f5c9c4;
+.failure-story {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid #f5c9c4;
+  border-radius: 8px;
   background: var(--err-bg);
-  margin-top: 8px;
 }
-.failure-details > summary {
+.failure-what {
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+.failure-expected,
+.failure-why {
+  margin: 4px 0 0;
+  font-size: .9rem;
+  line-height: 1.45;
+}
+.failure-tech {
+  margin-top: 10px;
+  background: #fff;
+  border: 1px solid #f5c9c4;
+}
+.failure-tech > summary {
+  cursor: pointer;
+  padding: 8px 10px;
   color: var(--err-fg);
   font-weight: 700;
 }
+.failure-tech > button {
+  margin: 0 0 8px 10px;
+}
 .failure-fields {
-  background: #fff;
-  color: var(--text);
-  border: 1px solid #f5c9c4;
-  margin: 0 0 8px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin: 0 10px 8px;
+  font-family: var(--mono);
   font-size: .76rem;
   line-height: 1.5;
 }
-.failure-details > button {
-  margin-bottom: 8px;
+.failure-fields dt {
+  font-weight: 600;
+  color: var(--muted);
+}
+.failure-fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.page-summary {
+  margin: 14px 0 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  font-size: .95rem;
+  line-height: 1.5;
+}
+.hub-plain {
+  font-weight: 600;
+  margin-bottom: 2px;
 }
 
 textarea.raw {
@@ -1207,6 +1248,8 @@ textarea.raw {
   .row > .value { text-align: left; }
   .card { padding: 13px; }
   .scenario { padding: 10px 11px; }
+  .failure-fields { grid-template-columns: 1fr; gap: 1px; }
+  .failure-fields dt { margin-top: 4px; }
   .nav { align-items: flex-start; }
   .progress-wrap progress { width: 120px; }
   th, td { padding: 6px; font-size: .82rem; }

@@ -3,23 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CssHitsCounter lab — frame child</title>
+<title>AdGuard page-change lab — helper page</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/lab.css?v=13">
+<link rel="stylesheet" href="assets/lab.css?v=15">
 </head>
 <body class="frame-page">
 
 <div class="banner err" id="frame-file-banner" hidden>
-  <strong>file://</strong> — this frame cannot receive the content script.
+  <strong>Opened as a local file.</strong> AdGuard cannot run in this page.
 </div>
 
 <div class="container">
   <header class="page-head">
-    <h1>Frame child</h1>
+    <h1>Helper page</h1>
     <p class="lede">
-      This page is the same-origin child fixture for F01/F05. It owns its own raw canary,
-      ledger, MutationObserver, select sequence, 50 ms sampler, and 30 s guard. It posts to
-      the exact parent with a unique run id and does nothing when opened directly.
+      This page is the child page used by the frame checks. It does nothing when opened
+      directly; open the “Pages inside pages” page instead.
     </p>
     <p class="url-line">
       status: <span class="mono" id="frame-status">waiting</span>
@@ -27,35 +26,34 @@
   </header>
 
   <section class="card">
-    <h2>Protocol state</h2>
+    <h2>Status</h2>
     <div class="row">
-      <span class="label">Run id</span>
+      <span class="label">Parent run</span>
       <span class="value mono" id="frame-run">—</span>
     </div>
     <div class="row">
-      <span class="label">Child raw canary</span>
-      <span class="value"><span class="badge warn" id="frame-canary">checking</span></span>
+      <span class="label">Was AdGuard here?</span>
+      <span class="value"><span class="badge warn" id="frame-canary">looking…</span></span>
     </div>
     <div class="row">
-      <span class="label">External insertions</span>
+      <span class="label">Times AdGuard put something back</span>
       <span class="value mono" id="frame-ext">0</span>
     </div>
     <p class="sub" id="frame-note">
-      Opened directly? This page is inert: it will not run a scenario without a parent
-      <code>csshits-frame-cmd</code>.
+      This page does nothing on its own; open it from the “Pages inside pages” page.
     </p>
   </section>
 
   <section class="card">
-    <h2>Fixtures</h2>
+    <h2>Test area</h2>
     <div id="mount-a" hidden></div>
     <div id="mount-b" hidden></div>
     <div id="canary-host" hidden></div>
-    <pre id="frame-evidence">waiting for the parent</pre>
+    <pre id="frame-evidence">Nothing to show yet.</pre>
   </section>
 
   <footer>
-    <p>Frame child · no <code>window.__csshc</code>, no other global.</p>
+    <p>Helper page for the frame checks.</p>
   </footer>
 </div>
 
@@ -159,13 +157,13 @@
     var badge = $('frame-canary');
     if (!badge) { return; }
     badge.className = 'badge ' + (state.canary.detected ? 'ok' : state.canary.checked ? 'off' : 'warn');
-    badge.textContent = state.canary.detected ? 'detected' : state.canary.checked ? 'not detected' : 'checking';
+    badge.textContent = state.canary.detected ? 'seen' : state.canary.checked ? 'not seen' : 'looking…';
   }
 
   function sendReady() {
     if (readySent || !PARENT) { return; }
     readySent = true;
-    status(state.canary.detected ? 'ready (canary detected)' : 'ready (canary off)');
+    status(state.canary.detected ? 'ready — AdGuard seen' : 'ready — AdGuard not seen');
     post('ready', {
       detected: state.canary.detected,
       canaryInsertions: state.canary.insertions,
@@ -319,7 +317,7 @@
     if (fileBanner) { fileBanner.hidden = false; }
   }
 
-  text('frame-run', RUN || 'none');
+  text('frame-run', RUN || '—');
   bootCanary();
   setTimeout(function () {
     expired = true;
@@ -327,8 +325,8 @@
   }, 30000);
 
   if (!PARENT) {
-    status('opened directly — inert');
-    text('frame-note', 'This child fixture is inert when opened directly. Load it from csshits-frames.html.');
+    status('opened directly — idle');
+    text('frame-note', 'This page does nothing on its own; open it from the “Pages inside pages” page.');
   }
 })();
 </script>

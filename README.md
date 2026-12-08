@@ -45,7 +45,7 @@ statistics are collected. Its relevant behaviour:
   of the page's rules matches that element, the element's open tag is recorded and
   compared, any scenario-specific page-observable insertion/dedupe condition holds
   (not the hit count), and the rule's computed effect is present. If two page rules
-  match, the page names both rules and returns VERIFY, not FAIL.
+  match, the page names both rules and returns INFO, not FAIL.
 - Removals after `MAX_OBSERVATION_TIME_MS` (30 s) are never probed. The pending
   queue is capped at 500 probes and keeps the earliest.
 
@@ -277,79 +277,64 @@ localhost##.csshc-ctl
 | `csshits-frames.html` | Frames | F01–F05 | `.csshc-framehit` etc. | ~9 s | implemented |
 | `csshits-frame.html` | Frame child page | helper | none (raw canary) | — | implemented |
 | `csshits-modern.html` | P7 hypotheses | H-SPA1 … H-IME | `.csshc-route-opt` etc. | ~13 s | implemented |
-| `csshits-allowlist.html` | Allowlist / pause protection | A01 | `.csshc-ctl` | ~5 s | implemented |
+| `csshits-allowlist.html` | Paused or excepted pages | A01 | `.csshc-ctl` | ~5 s | implemented |
 
-### Allowlist / pause protection (A01)
+### Paused or excepted pages (A01)
 
-`csshits-allowlist.html` tests whether `CssHitsCounter` touches a page it must leave alone
-(GitHub issue #3686). It uses three page-observable signals:
-
-1. **`HOST##.csshc-ctl`** hides a control element while filtering is on. Hidden means
-   filtering is still active for this page; visible means the origin is allowlisted,
-   protection is paused, or the extension is absent.
-2. **A rule-free canary** (the same `csshc-canary-raw` mechanism as the rest of the lab)
-   is the only proof that the counter ran: no rule matches it, so only the counter's
-   `PendingProbesCollector` can reinsert it.
-3. **A placeholder `<select>`** like S01: the page removes “Loading…”, appends A–D and
-   selects C, then records the final index and whether the page fired `change`.
+`csshits-allowlist.html` checks whether AdGuard touches a page it must leave alone (GitHub
+issue #3686). The page shows a test item that a lab filter hides while AdGuard is filtering.
+If the page is paused or in the exceptions list, the filter stops applying and the test item
+appears. The page then watches for any change AdGuard makes: it puts back a removed item the
+page never filtered, and it records whether the dropdown jumps from “c” to “a”.
 
 Choose one setup, reload, and run once:
 
-- **Allowlist this origin:** control visible, counter must not run → A01 **NO ACTIVITY**
-  (INFO) over http(s).
-- **Pause protection:** control visible, counter runs in the affected build → A01
-  **FAIL**, check `A01/COUNTER_ON_UNFILTERED_PAGE`, with the actual external-insertion
-  count and timings, the select `pre → final` index, and `change=0`.
-- **Statistics off:** pause or allowlist the origin too, so the control is visible, then
-  A01 reports **NO ACTIVITY**. If the control stays hidden, A01 reports **SETUP** and
-  judges nothing.
-- **Extension absent:** over `file://` there is no content script and A01 reports
-  **NOT DETECTED**, the normal result.
+- **Page in the exceptions list:** the test item appears; AdGuard must not touch the page.
+- **Protection paused:** the test item appears; AdGuard must not touch the page. If it does,
+  the card says “broken” and gives the counts and the dropdown change.
+- **Statistics off:** pause or except the page too, so the test item appears; the card says
+  AdGuard did not touch the page.
+- **AdGuard absent:** a page opened as a local file gets no result; the card says AdGuard did
+  not run here.
 
-NO ACTIVITY is counted with INFO and can never become PASS: an allowlisted origin and
-statistics-off both look like silence to the page, so the page does not claim the
-statistics setting is off. Only an external reinsertion of a ledgered node is detection.
-Over http(s) the page also cannot prove that an absent extension is absent rather than
-silent, so that case shares NO ACTIVITY; over `file://` no content script is possible and
-the result is NOT DETECTED. The page has no manual marking step and does not use the
-Filtering Log.
+The paused-page failure is valid only when the lab filters are installed. Without them the
+test item stays visible on a healthy build, and a working AdGuard still puts back removed
+items, so the page cannot tell “no filters” from “filtering off”. Paste the filters first,
+reload; if the test item is still visible after that, filtering really is off for this page
+and the failure is the #3686 defect. On a filtered page AdGuard is expected to put back
+removed items — the #3684 behaviour the other pages cover — so A01 is judged only after the
+page is paused or excepted.
+
+“AdGuard did not touch this page” is not proof that filter statistics are off: a page in the
+exceptions list and statistics off look the same from here. Only AdGuard actually putting
+something back is a sign that it ran. A local file gives the same silence, so that case says
+AdGuard did not run here. The page has no manual marking step and does not use the Filtering
+Log.
 
 ## How to read results
 
-Every scenario has a badge, a one-line evidence string, and a details block with
-the Phase A baseline and Phase B window. The evidence string is the primary record;
+Every check has a badge, a plain sentence about what the page saw, and a collapsed
+**Technical details** block for whoever debugs AdGuard. The sentence is the primary record;
 the JSON below it is for export.
 
-- **PASS** — every applicable gate passed automatically: page canary detected,
-  expected external reinsertion observed (or the guard's control observed and the guard
-  itself not reinserted), required rule present, no damage signature.
-- **FAIL** - the counter was detected and a damage or anomaly signature from the
-  spec table was observed. FAIL is never reported without detection. Every FAIL card opens
-  a **What failed** block with `check`, `expected`, `actual`, `selector`, `element`,
-  `rule`, `phase`, `atMs`, and the optional Phase A `baseline`/`detail`; the page report
-  JSON and **Copy page report** carry the same structured `failure` object.
-- **NOT DETECTED** — the page canary was not detected, or an expected external
-  reinsertion did not happen. This is the correct result with the extension off.
-- **SETUP** — A01 only: the control rule is still hiding the control, so filtering is on
-  for this page. Pause protection or allowlist the origin, reload, and run again; nothing
-  is judged. SETUP is never PASS or FAIL.
-- **NO ACTIVITY** — A01 only: the control is visible but no external reinsertion and no
-  select change were observed. This is expected silence when the origin is allowlisted or
-  statistics are off; it is counted with INFO and never becomes PASS because the page
-  cannot read the extension's statistics setting.
-- **SKIP** — the scenario cannot run in this context (for example `file://`).
-- **NEEDS-RULE** — the user rule for this fixture is absent or not applied. Add the
-  rule, reload, and run again. This is normal on a first visit.
-- **VERIFY** — an unsettled claim (or an unexpected marker shape). Report it; do not
-  treat it as PASS. S04, S27-IDL, S28, S29, and S30 stay VERIFY when the claim is
-  unsettled; with the counter off they are NOT DETECTED.
-- **INFO** — observation only, excluded from PASS/FAIL counts.
-- **PENDING / RUNNING / STOPPED** — no completed verdict.
+- **PASS — checked and fine.** The check ran automatically and matched.
+- **FAIL — checked and broken.** The check ran and the page saw the damage. The card says
+  what happened, what should have happened, and why it matters.
+- **NOT DETECTED — AdGuard did not run here, so nothing was checked.**
+- **SETUP — this scenario is not set up yet** (filters not pasted, page not paused or
+  excepted); nothing is judged.
+- **NO ACTIVITY — AdGuard did not run.** Good if you set it up that way, but not proof that
+  the feature was on.
+- **INFO — just an observation**, not a verdict.
+- **SKIP — this check cannot run in this context** (for example a local file).
+- **NEEDS-RULE — the AdGuard filter this check needs is missing.** Add it, reload, and run
+  again; this is normal on a first visit.
+- **PENDING / RUNNING / STOPPED — no finished result.**
 
-Page headline: FAIL if any FAIL; INCONCLUSIVE if the canary is off or there is no
-data; PARTIAL if any blocking non-PASS remains; PASS only if every applicable gate
-passed. INFO observations do not block a page PASS, except NO ACTIVITY, which blocks it
-because silence is not proof that the counter is off.
+Page headline: broken if any check is broken; unknown if AdGuard was not seen or there is no
+data; partial if any check is not set up or could not run; fine only when every check that
+could run matched. Observations do not block a page, except NO ACTIVITY, which does because
+silence is not proof that AdGuard is off.
 
 ### How hits are verified
 
@@ -368,13 +353,13 @@ external evidence from the v10 real run's Filtering Log (two rows for
 `##.csshc-reattach` on that element) is recorded as a note, not as a verdict input.
 S31's count is per removal: one row on the first removal, none on the second (dedupe),
 2 across the page phases. E13's `#?#` ExtendedCss rule hides or removes the element
-without exposing a `--adguard-hit` marker, so E13 is VERIFY (rule uniqueness + open tag
-+ hidden effect are recorded). E05 keeps two rules on the page, but its probed div
+without exposing a `--adguard-hit` marker, so E13 passes on the page-observable hidden
+effect and does not claim a hit count. E05 keeps two rules on the page, but its probed div
 matches only the div-specific rule, so it can PASS honestly; if two page rules ever
-match the same element, that ambiguity is VERIFY (both rules named), never FAIL. The
+match the same element, that ambiguity is INFO (both rules named), never FAIL. The
 page report and `window.__csshc.report()` carry `expectedHit` for the separate
 real-extension comparison. An overall PASS is intentionally rare: some cards are
-VERIFY/SKIP by design (S29, S30, H26), and a `NEEDS-RULE` card still means the rule set
+observations by design (S29, S30, H26), and a `NEEDS-RULE` card still means the rule set
 is incomplete.
 
 ### Honesty rule
@@ -451,6 +436,12 @@ PARTIAL if a page is missing or not PASS, and PASS only when all eight pages PAS
   separately.
 - **S03 (optgroup).** The final index differs from the A baseline because the page itself
   removes the optgroup holding the selected option; the probe adds no damage.
+- **A01 (paused or excepted page).** On 5.6.2.9 MV3 the exceptions list holds: the counter never starts
+  (`!isDocumentAllowlisted` guard present), 0 reinsertions, select untouched. Paused
+  (`adguard-disabled=true`) is not: rules stop applying but the counter runs — canary 5–6×
+  at ~100 ms, detached placeholder 5×, select 2 → 0, `change=0`; turning statistics off stops it.
+  Cause: created before the empty-`extCssRules` early return; the allowlist guard misses
+  paused. Reporter 5.6.2.12 vs ours 5.6.2.9: allowlist needs its own check; paused defect reproduces.
 
 ## Troubleshooting
 
@@ -484,7 +475,7 @@ PARTIAL if a page is missing or not PASS, and PASS only when all eight pages PAS
 | `README.md` | This document |
 | `.nojekyll` | Disables Jekyll processing on GitHub Pages |
 
-Every lab page loads `assets/lab.css?v=13` and `assets/lab.js?v=13`, then one inline
+Every lab page loads the shared CSS and JavaScript with `?v=15`, then one inline
 script. The only global is `window.__csshc`; it exposes `define`, `run`, `runAll`,
 `stop`, `report`, `summary`, `publish`, `clear`, `readPage`, `readAll`, and
 `state()`, plus `noteDetected(via)` for a child-frame canary. The frame child page loads

@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CssHitsCounter lab — limits, queue, retries</title>
+<title>AdGuard page-change lab — AdGuard limits</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/lab.css?v=13">
+<link rel="stylesheet" href="assets/lab.css?v=15">
 </head>
 <body data-lab-page="mechanics">
 
@@ -25,51 +25,49 @@
 <div class="container">
 
   <header class="page-head">
-    <h1>Limits, queue, retries</h1>
+    <h1>AdGuard's own limits</h1>
     <p class="lede">
-      M01 measures the retry-stop rule; M02 and M03 measure the 500-probe cap and the
-      25-per-5 ms batching; M04 waits for the 30 s collector timeout; M05 is a restricted
-      subtree guard; M06 is an INFO note. M01 runs first and alone; M04 runs last.
+      This page checks AdGuard’s own limits: how often it tries again, how many removed
+      items it handles, when it stops, and what it refuses to put back.
     </p>
     <p class="url-line">
       <span class="badge off" id="publish-badge">not published</span>
-      Results publish to <code>localStorage</code> on this origin after a run.
+      Results stay in this browser after a run.
       Add the five rules below, <strong>reload</strong>, then run once.
     </p>
   </header>
 
   <section class="card" aria-labelledby="status-title">
-    <h2 id="status-title">Counter status</h2>
+    <h2 id="status-title">Is AdGuard on this page?</h2>
     <div class="row">
-      <span class="label">Page raw canary</span>
-      <span class="value"><span class="badge warn" id="canary-badge">checking</span></span>
+      <span class="label">Was AdGuard here?</span>
+      <span class="value"><span class="badge warn" id="canary-badge">looking…</span></span>
     </div>
     <div class="row">
-      <span class="label">External insertions observed</span>
+      <span class="label">Times AdGuard put something back</span>
       <span class="value mono" id="ext-count">0</span>
     </div>
     <div class="row">
-      <span class="label">Last event</span>
+      <span class="label">Last thing that happened</span>
       <span class="value mono" id="last-event">—</span>
     </div>
-    <p class="sub mono" id="canary-via">no external reinsertion observed</p>
+    <p class="sub mono" id="canary-via">AdGuard has not been seen on this page.</p>
   </section>
 
   <section class="card setup-card" id="setup" aria-labelledby="prereq-title">
     <h2 id="prereq-title">Before you run</h2>
     <ol class="setup-list">
       <li>
-        <strong>Serve over http(s).</strong> A <code>file://</code> page gets no content
-        script; serve this folder with <code>python -m http.server 8000</code>.
-        <a href="index.html#prereq-title">Hub prerequisites</a>.
+        <strong>Open this page from the test site.</strong> Opening the file directly gives
+        AdGuard nothing to run on. <a href="index.html#prereq-title">Setup help</a>.
       </li>
       <li>
-        <strong>Enable hit statistics.</strong> Turn on “Send statistics for ad filters
-        usage” / “Help develop AdGuard filters” (Options → General → Miscellaneous), or keep
-        the Filtering Log window open. Reload after changing the setting or rules.
+        <strong>Turn on filter statistics.</strong> In AdGuard options, enable “Send
+        statistics for ad filters usage” or “Help develop AdGuard filters”, or keep the
+        Filtering Log open. Reload after changing it.
       </li>
       <li>
-        <strong>Rules this page needs (<span id="setup-rule-count">0</span>).</strong>
+        <strong>AdGuard filters for this page (advanced setup, <span id="setup-rule-count">0</span>).</strong>
         <div class="setup-rules">
           <div class="setup-rules-head">
             <button type="button" id="copy-all-rules">Copy all rules</button>
@@ -80,19 +78,18 @@
           </div>
           <div id="setup-rules"></div>
           <p class="sub">
-            Add to <strong>AdGuard → Filters → User rules</strong>, one per line, save, reload.
-            Full all-page reference: <a href="index.html#rules-title">hub rules</a>.
+            Add them in <strong>AdGuard → Filters → User rules</strong>, save, reload.
+            Full all-page reference: <a href="index.html#rules-title">hub filters</a>.
           </p>
-          <p class="note"><strong>Do not add <code>HOST##body</code>.</strong>
-            <code>body</code> and <code>html</code> are in the counter's ignored-tag list;
-            hiding the body would break the page (M06).</p>
+          <p class="note"><strong>Never add a filter for the page body.</strong>
+            It would hide the whole page and AdGuard would never put the body back.</p>
 
-          <span class="sub" id="copy-status">Copy a rule or the page report with the buttons above.</span>
+          <span class="sub" id="copy-status">Copy a filter or the page report with the buttons above.</span>
           <textarea id="copy-fallback" class="raw" rows="4" readonly hidden></textarea>
         </div>
       </li>
       <li>
-        <strong>Reload and run once.</strong> One passive run per page load; reload between runs. M04 takes about 31 s.
+        <strong>Reload and run once.</strong> One run per page load; reload between runs. M04 takes about 31 s.
       </li>
     </ol>
   </section>
@@ -100,7 +97,7 @@
   <section class="card" aria-labelledby="suite-title">
     <h2 id="suite-title">M01–M06</h2>
     <p class="sub">
-      M01 first and alone; M04 last. Approx. 40 s including the 30 s timeout probe.
+      The retry check runs first and alone; the 30-second check runs last. About 40 s.
     </p>
     <div class="controls">
       <button type="button" id="run-suite">Run all</button>
@@ -111,36 +108,36 @@
     <div class="progress-wrap">
       <progress id="suite-progress" max="1" value="0">0 / 0</progress>
       <span id="progress-text">0 / 0</span>
-      <span class="sub" id="run-hint">One passive run per page load; reload between runs.</span>
+      <span class="sub" id="run-hint">One run per page load; reload between runs.</span>
     </div>
     <p class="headline off" id="page-verdict">No results yet.</p>
     <p class="sub" id="page-counts">0 total</p>
     <div id="scenarios"></div>
     <details id="event-log">
-      <summary>Event log (newest first, fixed 200-row pool)</summary>
+      <summary>Event log for debugging (newest first)</summary>
       <ol class="log" id="log-pool"></ol>
     </details>
   </section>
 
   <section class="card" aria-labelledby="report-title">
-    <h2 id="report-title">Page report JSON</h2>
+    <h2 id="report-title">Machine-readable report</h2>
     <details>
-      <summary>Current page payload</summary>
+      <summary>Current report data</summary>
       <pre id="page-json-pre">{}</pre>
     </details>
   </section>
 
   <footer>
     <p>
-      CssHitsCounter lab · mechanics page · static, no build, no external requests.
-      <a href="csshits-dom.html">← DOM</a> ·
-      next: <a href="csshits-frames.html">Frames</a>
+      AdGuard page-change lab · limits page · static, no build, no external requests.
+      <a href="csshits-dom.html">← What AdGuard should never put back</a> ·
+      next: <a href="csshits-frames.html">Pages inside pages</a>
     </p>
   </footer>
 
 </div>
 
-<script src="assets/lab.js?v=13"></script>
+<script src="assets/lab.js?v=15"></script>
 <script>
 (function () {
   'use strict';
@@ -236,9 +233,6 @@
         var s = fx.phaseB.snapshot || {};
         var n1 = s.n1 || 0;
         var n3 = s.n3 || 0;
-        var round1Detail = (n1 < 2 || n1 > 5)
-          ? n1 + ' insertions observed, expected 2–5 per PENDING_PROBES_MAX_ATTEMPTS; '
-          : '';
         var evidence = 'M01 r1=' + n1 + ' hitMarker="' + (s.hitMarker || '') + '" r3=' + n3 +
           ' t=[' + (s.t1 || []).join(',') + '|' + (s.t3 || []).join(',') + ']';
         if (!ctx.detected()) {
@@ -248,7 +242,7 @@
           return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-hit, reload, and run again.' };
         }
         if (n1 === 1) {
-          return { verdict: 'VERIFY', evidence, note: 'Round 1 was inserted once; marker styles may already have been applied.' };
+          return { verdict: 'INFO', evidence, plain: 'The first round was put back only once, so the retry phase was not exercised; this is an observation.', note: 'Round 1 was inserted once; marker styles may already have been applied.' };
         }
         if (n1 >= 2 && n1 <= 5 && n3 === 1) {
           return { verdict: 'PASS', evidence, note: 'Round 1 retried before the hit; round 3 was inserted once after markerStylesApplied.' };
@@ -257,20 +251,21 @@
           return {
             verdict: 'FAIL', evidence,
             note: 'Round 3 retried after the marker hit; the global stop did not hold.',
-            failure: ctx.fail('M01/RETRY_STOP', 'round 3 is inserted once after the marker hit', 'round1=' + n1 + ', round3=' + n3,
-              { selector: '.csshc-m01', detail: round1Detail + 'round3=' + n3 + '; hitMarker="' + (s.hitMarker || '') + '"' })
+            failure: ctx.fail('M01/RETRY_STOP',
+              'AdGuard stops after one put-back once a filtered item has matched.',
+              'In the first round it put the removed block back ' + n1 +
+                ' times; in the last round, after a match, it put it back ' + n3 + ' times.',
+              { selector: '.csshc-m01', detail: 'The counter’s documented limit is five attempts in a round.' })
           };
         }
         return {
           verdict: 'FAIL', evidence,
           note: 'The retry-stop sequence did not match 2–5 insertions then one. Round 1 saw ' + n1 +
             ' insertions: the counter observer reinserts the removed probe once, then the pending-probes collector retries up to PENDING_PROBES_MAX_ATTEMPTS=5 more. This is a real count, not a lab double count.',
-          failure: ctx.fail('M01/SEQUENCE', 'round 1 retries 2–5 times; round 3 is inserted once',
-            'round1=' + n1 + ', round3=' + n3,
-            {
-              selector: '.csshc-m01',
-              detail: round1Detail + 'round3=' + n3 + '; hitMarker="' + (s.hitMarker || '') + '"'
-            })
+          failure: ctx.fail('M01/SEQUENCE',
+            'The first round puts the removed block back at most five times, and the last round once.',
+            'The first round put it back ' + n1 + ' times; the last round ' + n3 + ' times.',
+            { selector: '.csshc-m01', detail: 'The counter’s documented limit is five attempts in a round.' })
         };
       }
     },
@@ -328,7 +323,7 @@
           return { verdict: 'PASS', evidence, note: 'Exactly the earliest 500 were kept and the last 100 dropped.' };
         }
         if (u > 0 && u < 500) {
-          return { verdict: 'VERIFY', evidence, note: 'Fewer than the 500 cap were reinserted; the run may have been truncated.' };
+          return { verdict: 'INFO', evidence, plain: 'Fewer than 500 items were put back, so the 500-item limit was not reached; this is an observation.', note: 'Fewer than the 500 cap were reinserted; the run may have been truncated.' };
         }
         if (u === 0) { return { verdict: 'NOT DETECTED', evidence, note: 'No bait was reinserted.' }; }
         return {
@@ -394,7 +389,7 @@
         if (s.chunks >= 2 && s.chunks <= 4) {
           return { verdict: 'PASS', evidence, note: '60 insertions arrived in batched chunks; the gaps are reported.' };
         }
-        return { verdict: 'VERIFY', evidence, note: '60 insertions were seen but the chunk pattern is ambiguous at this resolution.' };
+        return { verdict: 'INFO', evidence, plain: 'All 60 items were put back, but the timing did not form the expected batches; this is an observation.', note: '60 insertions were seen but the chunk pattern is ambiguous at this resolution.' };
       }
     },
 
