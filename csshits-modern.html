@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AdGuard page-change lab — Pages that update themselves</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/lab.css?v=15">
+<link rel="stylesheet" href="assets/lab.css?v=17">
 </head>
 <body data-lab-page="modern">
 
@@ -135,7 +135,7 @@
 
 </div>
 
-<script src="assets/lab.js?v=15"></script>
+<script src="assets/lab.js?v=17"></script>
 <script>
 (function () {
   'use strict';
@@ -182,7 +182,7 @@
     for (var i = 0; i < values.length; i++) {
       var option = document.createElement('option');
       option.value = values[i];
-      option.textContent = values[i].toUpperCase();
+      option.textContent = values[i];
       if (i === 2) {
         option.className = cls;
         option.setAttribute('selected', '');
@@ -217,7 +217,7 @@
   csshc.defineAll([
     {
       id: 'H-SPA1', kind: 'filtered', title: 'pushState route removes a selected option',
-      expect: 'A persistent select loses the route-removed C; the page selects B. A counter placeholder reinsertion must not leave A selected.',
+      expect: 'A persistent select loses the route-removed c; the page selects b. A counter placeholder reinsertion must not leave a selected.',
       needsRule: ['.csshc-route-opt'], windowMs: 2000, phaseA: 'none',
       build: function () { return null; },
       run: async function (ctx, result) {
@@ -268,9 +268,9 @@
         if (pre.index === 1 && final.index === 0) {
           return {
             verdict: 'FAIL', evidence,
-            note: 'The route intended B (idx 1), but the probe left A (idx 0) selected.',
-            failure: ctx.fail('H-SPA1/SELECTION_RESET', 'route-selected B (idx 1) survives the probe',
-              'idx ' + pre.index + '→' + final.index,
+            note: 'The route intended b (idx 1), but the probe left a (idx 0) selected.',
+            failure: ctx.fail('H-SPA1/SELECTION_RESET', 'route-selected option survives the probe',
+              'idx ' + pre.index + '→' + final.index + ' (' + csshc.optionText(pre.value) + '→' + csshc.optionText(final.value) + ')',
               {
                 selector: '.csshc-route-opt', element: built['H-SPA1:B'],
                 baseline: 'A ' + (a.pre ? a.pre.index + '→' + a.during.index + '→' + a.after.index : 'n/a'),
@@ -279,7 +279,7 @@
           };
         }
         if (pre.index === final.index) {
-          return { verdict: 'PASS', evidence, note: 'The route-selected B survived the probe window.' };
+          return { verdict: 'PASS', evidence, note: 'The route-selected b survived the probe window.' };
         }
         return { verdict: 'INFO', evidence, plain: 'The dropdown changed in a way this check does not recognise.', note: 'Unexpected route selection sequence.' };
       }
@@ -347,7 +347,7 @@
           verdict: 'FAIL', evidence,
           note: 'popstate left a different selection than the route’s own removal.',
           failure: ctx.fail('H-SPA2/SELECTION_RESET', 'popstate selection matches the route-removal state',
-            'idx ' + pre.index + '→' + final.index,
+            'idx ' + pre.index + '→' + final.index + ' (' + csshc.optionText(pre.value) + '→' + csshc.optionText(final.value) + ')',
             {
               selector: '.csshc-route-opt', element: built['H-SPA2:B'],
               detail: 'ext=' + (b.external || 0) + '; errors=0'

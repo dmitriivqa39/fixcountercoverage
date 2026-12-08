@@ -475,7 +475,7 @@ PARTIAL if a page is missing or not PASS, and PASS only when all eight pages PAS
 | `README.md` | This document |
 | `.nojekyll` | Disables Jekyll processing on GitHub Pages |
 
-Every lab page loads the shared CSS and JavaScript with `?v=15`, then one inline
+Every lab page loads the shared CSS and JavaScript with `?v=17`, then one inline
 script. The only global is `window.__csshc`; it exposes `define`, `run`, `runAll`,
 `stop`, `report`, `summary`, `publish`, `clear`, `readPage`, `readAll`, and
 `state()`, plus `noteDetected(via)` for a child-frame canary. The frame child page loads
@@ -494,9 +494,9 @@ NO ACTIVITY; the measured runtime includes the 3 s canary wait, so it can exceed
 nominal table time. M04 deliberately waits about 31 s for the collector timeout; H26 is a
 post-run interactive card and is SKIP until clicked.
 
-S01 and S27 use the corrected placeholder sequence: remove “Loading…”, append A–D and
-select C, then reinsert the placeholder at position 0 and remove it. Phase A records
-`pre` (idx 2), `during` (idx 0, placeholder selected) and `after` (idx 0, A selected);
+S01 and S27 use the corrected placeholder sequence: remove “Loading…”, append a–d and
+select c, then reinsert the placeholder at position 0 and remove it. Phase A records
+`pre` (idx 2), `during` (idx 0, placeholder selected) and `after` (idx 0, a selected);
 Phase B reproduces it with the real probe and only FAILs when the counter is detected.
 
 Counter facts verified against `css-hits-counter.ts` and

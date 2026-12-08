@@ -147,21 +147,23 @@
       title: 'A filter hides a parent through a child',
       expect: 'An AdGuard filter hides the parent item.',
       problem: 'the parent item is not hidden',
+      pass: 'The parent item that has a nested item inside it was hidden, by the filter that targets it through that nested item.',
       note: 'The page sees that the item is hidden but cannot read how often the filter matched, so it does not claim a number.'
     },
 
     S01: {
       title: 'The dropdown loses the visitor’s choice',
-      expect: 'The dropdown keeps the page’s choice of “C” after AdGuard puts a removed item back.',
+      expect: 'The dropdown keeps the page’s choice of “c” after AdGuard puts a removed item back.',
       problem: 'the dropdown loses the visitor’s choice',
-      pass: 'The dropdown kept “C” after AdGuard put the removed item back.',
+      pass: 'The dropdown kept the page’s chosen option after AdGuard put the removed item back.',
       fail: function (r) {
         var b = r.phaseB || {};
         var f = b.snapshot || {};
         var n = b.external || 0;
-        var to = f.value ? String(f.value).toUpperCase() : 'A';
+        var from = b.afterDetach && b.afterDetach.value;
+        var to = f.value;
         return 'AdGuard put back an item the page had removed ' + n + ' time' + (n === 1 ? '' : 's') +
-          ', and the dropdown jumped from “C” to “' + to + '” without telling the page.';
+          ', and the dropdown jumped from ' + optionText(from) + ' to ' + optionText(to) + ' without telling the page.';
       }
     },
     S02: { title: 'Several options chosen at once', expect: 'Removing an unchosen item does not change the chosen items.', problem: 'the dropdown loses an option the visitor had chosen' },
@@ -179,17 +181,32 @@
         var b = r.phaseB || {};
         var pre = b.afterDetach || {};
         var final = b.snapshot || {};
+        var cases = [
+          { key: 'attr', phrase: 'with the selected attribute' },
+          { key: 'idl', phrase: 'by setting the value' },
+          { key: 'plain', phrase: 'by choosing it directly' }
+        ];
         var lost = [];
-        if (pre.attr && final.attr && pre.attr.index === 2 && final.attr.index === 0) { lost.push('with the selected attribute'); }
-        if (pre.idl && final.idl && pre.idl.index === 2 && final.idl.index === 0) { lost.push('by setting the value'); }
-        if (pre.plain && final.plain && pre.plain.index === 2 && final.plain.index === 0) { lost.push('by choosing it directly'); }
+        var lostKeys = [];
+        for (var i = 0; i < cases.length; i++) {
+          var p = pre[cases[i].key];
+          var f = final[cases[i].key];
+          if (p && f && p.index === 2 && f.index === 0) {
+            lost.push(cases[i].phrase);
+            lostKeys.push(cases[i].key);
+          }
+        }
         var change = ((final.attr && final.attr.change) || 0) +
           ((final.idl && final.idl.change) || 0) +
           ((final.plain && final.plain.change) || 0);
+        var first = lostKeys.length ? lostKeys[0] : 'attr';
+        var before = pre[first] && pre[first].value;
+        var after = final[first] && final[first].value;
         var opening = lost.length >= 3
           ? 'Whichever of the three ways the page picked the option'
           : 'When the page picked the option ' + (lost.length ? lost.join(' and ') : 'the way this check set it up');
-        return opening + ', the choice fell back to the first item: the dropdown was on “C” and ended on “A”' +
+        return opening + ', the choice fell back to the first item: the dropdown was on ' +
+          optionText(before) + ' and ended on ' + optionText(after) +
           (change === 0 ? ' without telling the page.' : '.');
       }
     },
@@ -215,14 +232,14 @@
     F01: {
       title: 'A page inside a frame keeps its choice',
       expect: 'The child page’s dropdown keeps its choice when AdGuard acts.',
-      problem: 'the child page’s dropdown jumped from “C” to “A” after AdGuard put an item back',
+      problem: 'the child page’s dropdown changed after AdGuard put an item back',
       fail: function (r) {
         var b = (r.phaseB && r.phaseB.child) || {};
         var pre = b.pre || {};
         var final = b.final || {};
         var n = b.ext || 0;
-        return 'The child page’s dropdown jumped from “' + String(pre.value || 'c').toUpperCase() +
-          '” to “' + String(final.value || 'a').toUpperCase() + '” after AdGuard put a removed item back ' +
+        return 'The child page’s dropdown jumped from ' + optionText(pre.value) +
+          ' to ' + optionText(final.value) + ' after AdGuard put a removed item back ' +
           n + ' time' + (n === 1 ? '' : 's') + '.';
       }
     },
@@ -265,21 +282,23 @@
 
     'H-SPA1': {
       title: 'Page navigation removes the chosen option',
-      expect: 'After the page removes “C”, the dropdown keeps “B” and does not jump to “A”.',
-      problem: 'the dropdown jumps to the first item after navigation',
+      expect: 'After the page removes “c”, the dropdown keeps “b” and does not jump to “a”.',
+      problem: 'AdGuard puts the removed option back after a view change and resets the dropdown to the first item',
       fail: function (r) {
         var b = r.phaseB || {};
         var pre = b.afterDetach || {};
         var final = b.snapshot || {};
-        return 'After the page changed view, the dropdown went from the second item (“' +
-          String(pre.value || 'b').toUpperCase() + '”) back to the first (“' +
-          String(final.value || 'a').toUpperCase() + '”).';
+        var n = b.external || 0;
+        return 'After the page changed view, AdGuard put the removed option back' +
+          (n === 1 ? ' once' : ' ' + n + ' times') +
+          ' and the dropdown went from the second item (' + optionText(pre.value) +
+          ') to the first (' + optionText(final.value) + ').';
       }
     },
     'H-SPA2': {
       title: 'Back navigation keeps the choice',
       expect: 'Going back in the page does not reset the dropdown again.',
-      problem: 'going back resets the dropdown',
+      problem: 'AdGuard puts the removed option back after going back and resets the dropdown to the first item',
       fail: function (r) {
         var failure = r.failure || {};
         if (String(failure.check || '').indexOf('/ERROR') !== -1) {
@@ -288,9 +307,11 @@
         var b = r.phaseB || {};
         var pre = b.afterDetach || {};
         var final = b.snapshot || {};
-        return 'Going back in the page reset the dropdown from “' +
-          String(pre.value || 'b').toUpperCase() + '” to “' +
-          String(final.value || 'a').toUpperCase() + '”.';
+        var n = b.external || 0;
+        return 'After the page went back, AdGuard put the removed option back' +
+          (n === 1 ? ' once' : ' ' + n + ' times') +
+          ' and the dropdown went from the second item (' + optionText(pre.value) +
+          ') to the first (' + optionText(final.value) + ').';
       }
     },
     H30: { title: 'Text cursor in an editable block', expect: 'The cursor stays where the visitor left it after the page removes the block.', problem: 'the cursor jumps after the block is removed' },
@@ -339,12 +360,22 @@
         var f = b.snapshot || {};
         var c = b.canaryInsertions || 0;
         var s = b.selectExternal || 0;
-        var from = b.afterDetach && b.afterDetach.value ? b.afterDetach.value : 'c';
-        var to = f.value || 'a';
+        var from = b.afterDetach && b.afterDetach.value;
+        var to = f.value;
         var change = f.change || 0;
-        var dropdown = from === to
-          ? 'the dropdown ended on the same item, "' + String(to).toUpperCase() + '"'
-          : 'the dropdown jumped from "' + String(from).toUpperCase() + '" to "' + String(to).toUpperCase() + '"';
+        var fromKnown = from !== undefined && from !== null && from !== '';
+        var toKnown = to !== undefined && to !== null && to !== '';
+        var dropdown;
+        if (!fromKnown && !toKnown) {
+          dropdown = 'the selection could not be read before or after the run, so it is recorded as unchanged';
+        } else if (!fromKnown || !toKnown) {
+          dropdown = 'the selection was readable only ' + (fromKnown ? 'before' : 'after') +
+            ' the run (' + optionText(fromKnown ? from : to) + ')';
+        } else if (from === to) {
+          dropdown = 'the dropdown ended on the same item, ' + optionText(to);
+        } else {
+          dropdown = 'the dropdown jumped from ' + optionText(from) + ' to ' + optionText(to);
+        }
         var told = change === 0
           ? ', and the page was told nothing.'
           : (change === 1 ? ', and the page was told once.' : ', and the page was told ' + change + ' times.');
@@ -539,6 +570,13 @@
     }
   }
 
+  function optionText(value, fallback) {
+    var text = value;
+    if (text === undefined || text === null || text === '') { text = fallback; }
+    if (text === undefined || text === null || text === '') { return '"?"'; }
+    return '"' + String(text) + '"';
+  }
+
   function readableValue(value) {
     var text = String(value == null ? '' : value).trim();
     if (!text) { return ''; }
@@ -563,7 +601,7 @@
 
   function technicalRows(failure) {
     var at = typeof failure.atMs === 'number' ? (failure.atMs / 1000).toFixed(2) + ' s' : '—';
-    return [
+    var rows = [
       ['Check', String(failure.check || '—')],
       ['What was expected', readableValue(failure.expected)],
       ['What was observed', readableValue(failure.actual)],
@@ -572,9 +610,15 @@
       ['AdGuard filter', failure.rule || 'none'],
       ['Stage', stageLabel(failure.phase)],
       ['Observed after', at],
-      ['Before that', readableValue(failure.baseline || '—')],
-      ['Extra measurements', readableValue(failure.detail || '—')]
+      ['Before that', readableValue(failure.baseline || '—')]
     ];
+    if (failure.rows && failure.rows.length) {
+      for (var i = 0; i < failure.rows.length; i++) {
+        rows.push([String(failure.rows[i][0]), readableValue(failure.rows[i][1])]);
+      }
+    }
+    rows.push(['Extra measurements', readableValue(failure.detail || '—')]);
+    return rows;
   }
 
   function renderTechnicalList(host, failure) {
@@ -1563,6 +1607,7 @@
           phase: extra.phase || 'B',
           atMs: atMs,
           baseline: extra.baseline || '',
+          rows: extra.rows || null,
           detail: extra.detail || ''
         };
       },
@@ -3900,6 +3945,7 @@
     publish: publish,
     clear: clearResults,
     noteDetected: function (via) { markDetected(via || 'external'); },
+    optionText: optionText,
     initHub: initHub,
     readPage: readPage,
     readAll: readAll,

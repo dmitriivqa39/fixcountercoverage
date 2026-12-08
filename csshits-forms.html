@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AdGuard page-change lab — dropdowns, choices and typing</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/lab.css?v=15">
+<link rel="stylesheet" href="assets/lab.css?v=17">
 </head>
 <body data-lab-page="forms">
 
@@ -135,7 +135,7 @@
 
 </div>
 
-<script src="assets/lab.js?v=15"></script>
+<script src="assets/lab.js?v=17"></script>
 <script>
 (function () {
   'use strict';
@@ -249,7 +249,7 @@
     for (var i = 0; i < values.length; i++) {
       var option = document.createElement('option');
       option.value = values[i];
-      option.textContent = values[i].toUpperCase();
+      option.textContent = values[i];
       if (i === 2 && info.mode === 'attr') { option.setAttribute('selected', ''); }
       select.appendChild(option);
       options.push(option);
@@ -266,7 +266,7 @@
   csshc.defineAll([
     {
       id: 'S01', kind: 'filtered', title: 'Placeholder reinsertion wipes the new selection',
-      expect: 'The page removes “Loading…”, appends A–D and selects C. A counter-like placeholder reinsertion/removal leaves A selected (idx 0) instead of C (idx 2).',
+      expect: 'The page removes “Loading…”, appends a–d and selects c. A counter-like placeholder reinsertion/removal leaves a selected (idx 0) instead of c (idx 2).',
       needsRule: ['.csshc-opt'], windowMs: 1200,
       phaseA: async function (ctx, result) {
         var info = makePlaceholderSelect(ctx, 'A', 'csshc-opt', 'idl');
@@ -319,21 +319,28 @@
         if (pre.index === 2 && final.index === 0 && (final.change || 0) === 0) {
           return {
             verdict: 'FAIL', evidence,
-            failure: ctx.fail('S01/RESET', 'The dropdown keeps the page’s choice of “C”.',
-              'The dropdown jumped from “C” to “A” without telling the page; AdGuard put back a removed item ' +
+            failure: ctx.fail('S01/RESET', 'The dropdown keeps the page’s choice of ' + csshc.optionText(pre.value) + '.',
+              'The dropdown jumped from ' + csshc.optionText(pre.value) + ' to ' + csshc.optionText(final.value) +
+                ' without telling the page; AdGuard put back a removed item ' +
                 ext + ' time' + (ext === 1 ? '' : 's') + '.',
               {
                 selector: '.csshc-opt', element: built['S01:B'], phase: 'B',
-                baseline: 'Setup run: the page removed “Loading…”, added A to D and chose C; putting “Loading…” back left A chosen. This step is the browser’s own behaviour and is not counted.',
-                detail: 'Before AdGuard acted the dropdown was on “C”. AdGuard put back the removed “Loading…” item ' +
+                baseline: 'Setup run: the page removed the “Loading…” item, added the other items and chose ' +
+                  csshc.optionText(a.pre && a.pre.value) + '; putting the removed item back left ' +
+                  csshc.optionText(a.after && a.after.value) +
+                  ' chosen. This step is the browser’s own behaviour and is not counted.',
+                detail: 'Before AdGuard acted the dropdown was on ' + csshc.optionText(pre.value) +
+                  '. AdGuard put back the removed “Loading…” item ' +
                   ext + ' time' + (ext === 1 ? '' : 's') +
-                  '; the dropdown ended on “A” and no change event was sent.'
+                  '; the dropdown ended on ' + csshc.optionText(final.value) + ' and no change event was sent.'
               }),
-            note: 'The counter reinserted “Loading…” and removed it again; the page’s selected C (idx 2) ended at A (idx 0), with no change event.'
+            note: 'The counter reinserted the removed item and removed it again; the page’s selected ' +
+              csshc.optionText(pre.value) + ' (idx ' + pre.index + ') ended at ' +
+              csshc.optionText(final.value) + ' (idx ' + final.index + '), with no change event.'
           };
         }
         if (pre.index === 2 && final.index === 2) {
-          return { verdict: 'PASS', evidence, note: 'The page’s selected C survived the probe window.' };
+          return { verdict: 'PASS', evidence, note: 'The page’s selected c survived the probe window.' };
         }
         return { verdict: 'INFO', evidence, plain: 'The dropdown changed in a way this check does not recognise; the numbers are in Technical details.', note: 'Unexpected selection sequence; see the pre/final snapshots.' };
       }
@@ -723,7 +730,7 @@
 
     {
       id: 'S27', kind: 'filtered', title: 'Placeholder wipe by selectedness form',
-      expect: 'The placeholder insert+remove is applied to attribute-, IDL- and select.value-selected C; the matrix records which form the browser wipes.',
+      expect: 'The placeholder insert+remove is applied to attribute-, IDL- and select.value-selected c; the matrix records which form the browser wipes.',
       needsRule: ['.csshc-opt-attr', '.csshc-opt-idl', '.csshc-opt-plain'], windowMs: 2500, phaseA: 'none',
       build: function () { return null; },
       run: async function (ctx, result) {
@@ -826,17 +833,37 @@
         var attrLost = lost('attr');
         var idlLost = lost('idl');
         var plainLost = lost('plain');
+        var changeTotal = ((final.attr && final.attr.change) || 0) +
+          ((final.idl && final.idl.change) || 0) +
+          ((final.plain && final.plain.change) || 0);
+        var rowText = function (key) {
+          var p = pre[key] || {};
+          var f = final[key] || {};
+          return 'before idx ' + (p.index == null ? '?' : p.index) +
+            ' (' + csshc.optionText(p.value) + ') → after idx ' + (f.index == null ? '?' : f.index) +
+            ' (' + csshc.optionText(f.value) + '); change=' + (f.change || 0);
+        };
+        var matrixRows = [
+          ['Attribute', rowText('attr')],
+          ['Value property', rowText('idl')],
+          ['Plain selection', rowText('plain')]
+        ];
+        var matrixBaseline = 'setup attribute ' + aIdx('attr', 'pre') + '→' + aIdx('attr', 'during') + '→' + aIdx('attr', 'after') +
+          '; value property ' + aIdx('idl', 'pre') + '→' + aIdx('idl', 'during') + '→' + aIdx('idl', 'after') +
+          '; plain selection ' + aIdx('plain', 'pre') + '→' + aIdx('plain', 'during') + '→' + aIdx('plain', 'after');
         if (attrLost) {
           return {
             verdict: 'FAIL', evidence,
             note: 'The attribute-selected form was wiped by the placeholder reinsertion/removal.',
-            failure: ctx.fail('S27/ATTR_RESET', 'attribute-selected C stays at idx 2',
-              'idx ' + (pre.attr ? pre.attr.index : '?') + '→' + (final.attr ? final.attr.index : '?'),
+            failure: ctx.fail('S27/ATTR_RESET', 'each dropdown keeps its chosen option at idx 2',
+              'attr idx ' + get(pre, 'attr', 'index') + '→' + get(final, 'attr', 'index') +
+                '; value property idx ' + get(pre, 'idl', 'index') + '→' + get(final, 'idl', 'index') +
+                '; plain selection idx ' + get(pre, 'plain', 'index') + '→' + get(final, 'plain', 'index'),
               {
                 selector: '.csshc-opt-attr', element: built['S27B:attr'],
-                baseline: 'A attr ' + (matrix.attr ? matrix.attr.pre.index : '?') + '→' +
-                  (matrix.attr ? matrix.attr.during.index : '?') + '→' + (matrix.attr ? matrix.attr.after.index : '?'),
-                detail: 'change=' + ((final.attr && final.attr.change) || 0)
+                baseline: matrixBaseline,
+                rows: matrixRows,
+                detail: 'change=' + changeTotal + '; put-backs=' + ext
               })
           };
         }
@@ -844,17 +871,25 @@
           var lostNames = [];
           if (idlLost) { lostNames.push('the option chosen through the value'); }
           if (plainLost) { lostNames.push('the option chosen directly'); }
+          var firstLostKey = idlLost ? 'idl' : 'plain';
+          var firstPre = pre[firstLostKey] || {};
+          var firstFinal = final[firstLostKey] || {};
           return {
             verdict: 'FAIL', evidence,
             plain: 'AdGuard put back a removed item and the dropdown lost ' + lostNames.join(' and ') +
-              ': the choice fell from “C” to “A” without telling the page.',
+              ': the choice fell from ' + csshc.optionText(firstPre.value) + ' to ' +
+              csshc.optionText(firstFinal.value) + ' without telling the page.',
             note: 'The placeholder changed a non-attribute selectedness form.',
             failure: ctx.fail('S27/SELECTION_RESET', 'the page’s chosen option stays selected',
-              'the choice fell from “C” to “A”',
+              'the choice fell from ' + csshc.optionText(firstPre.value) + ' to ' +
+                csshc.optionText(firstFinal.value),
               {
                 selector: '.csshc-opt-idl',
                 element: built['S27B:' + (idlLost ? 'idl' : 'plain')],
-                detail: 'the page chose the option by value: ' + idlLost + '; by direct selection: ' + plainLost
+                baseline: matrixBaseline,
+                rows: matrixRows,
+                detail: 'change=' + changeTotal + '; put-backs=' + ext +
+                  '; by value: ' + idlLost + '; by direct selection: ' + plainLost
               })
           };
         }

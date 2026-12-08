@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AdGuard page-change lab — pages inside pages</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/lab.css?v=15">
+<link rel="stylesheet" href="assets/lab.css?v=17">
 </head>
 <body data-lab-page="frames">
 
@@ -137,7 +137,7 @@
 
 </div>
 
-<script src="assets/lab.js?v=15"></script>
+<script src="assets/lab.js?v=17"></script>
 <script>
 (function () {
   'use strict';
@@ -224,7 +224,7 @@
   }
 
   function inlineFrameHtml() {
-    var cssHref = new URL('assets/lab.css?v=15', location.href).href;
+    var cssHref = new URL('assets/lab.css?v=17', location.href).href;
     return '<!doctype html><html><head><meta charset="utf-8">' +
       '<link rel="stylesheet" href="' + cssHref + '"></head><body>' +
       '<div class="csshc-canary-raw" aria-hidden="true"></div>' +
@@ -396,12 +396,12 @@
           return { verdict: 'NOT DETECTED', evidence, note: 'The child canary detected but the child bait was not reinserted.' };
         }
         if (pre.index === 2 && final.index === 2) {
-          return { verdict: 'PASS', evidence, note: 'Child detected and reinserted; selected C survived the child probe window.' };
+          return { verdict: 'PASS', evidence, note: 'Child detected and reinserted; selected c survived the child probe window.' };
         }
         if (pre.index === 2 && final.index === 0) {
           return {
             verdict: 'FAIL', evidence,
-            note: 'The child placeholder insert+remove wiped C to A (idx 0) inside the frame.',
+            note: 'The child placeholder insert+remove wiped c to a (idx 0) inside the frame.',
             failure: ctx.fail('F01/SELECTION_RESET', 'child selectedIndex stays 2 ("c") after the child probe',
               'child selectedIndex 2→0 (A), ext=' + (b.ext || 0),
               {

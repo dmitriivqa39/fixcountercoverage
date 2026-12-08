@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AdGuard page-change lab — paused or excepted pages</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/lab.css?v=15">
+<link rel="stylesheet" href="assets/lab.css?v=17">
 </head>
 <body data-lab-page="allowlist">
 
@@ -248,7 +248,7 @@
 
 </div>
 
-<script src="assets/lab.js?v=15"></script>
+<script src="assets/lab.js?v=17"></script>
 <script>
 (function () {
   'use strict';
@@ -278,7 +278,7 @@
     ctx.attach(ctx.slot(role), info.select, null, role);
   }
 
-  // The page selects C; the placeholder is the detached option the counter
+  // The page selects c; the placeholder is the detached option the counter
   // must not restore. Keep this class rule-free: only the reinsertion proves
   // the counter ran, not a marker or a hidden rule.
   function fillRealOptions(info) {
@@ -286,7 +286,7 @@
     for (var i = 0; i < values.length; i++) {
       var option = document.createElement('option');
       option.value = values[i];
-      option.textContent = values[i].toUpperCase();
+      option.textContent = values[i];
       info.select.appendChild(option);
     }
     info.select.value = 'c';
@@ -330,7 +330,7 @@
       id: 'A01',
       kind: 'filtered',
       title: 'Counter runs on a page filtering must leave alone',
-      expect: 'With the control visible (allowlisted or paused) and statistics on, the rule-free canary and the detached placeholder must see 0 external reinsertions and the select must keep the page’s selected C. Any external reinsertion is the #3686 defect.',
+      expect: 'With the control visible (allowlisted or paused) and statistics on, the rule-free canary and the detached placeholder must see 0 external reinsertions and the select must keep the page’s selected c. Any external reinsertion is the #3686 defect.',
       needsRule: ['.csshc-ctl'],
       windowMs: 1200,
       exclusive: true,
@@ -359,7 +359,7 @@
         ctx.detach(a.ph, 'A');
         result.phaseA.after = selectState(ctx, a);
         result.phaseA.status = 'done';
-        result.phaseA.note = 'browser baseline: the page removes the placeholder, appends A–D and selects C, reinserts the placeholder at position 0, then removes it; the selection ends at A (idx 0) without a change event. Phase A is excluded from the verdict.';
+        result.phaseA.note = 'browser baseline: the page removes the placeholder, appends a-d and selects c, reinserts the placeholder at position 0, then removes it; the selection ends at a (idx 0) without a change event. Phase A is excluded from the verdict.';
         ctx.log('PHASE_A', 'placeholder pre idx ' + result.phaseA.pre.index +
           ' → during idx ' + result.phaseA.during.index +
           ' → after idx ' + result.phaseA.after.index);
@@ -481,10 +481,19 @@
         }
 
         if (detected || external > 0) {
-          var moved = preVal !== finalVal;
-          var dropdown = moved
-            ? 'the dropdown jumped from “' + preVal + '” to “' + finalVal + '”'
-            : 'the dropdown ended on the same item, “' + finalVal + '”';
+          var preKnown = pre.value !== undefined && pre.value !== null && pre.value !== '';
+          var finalKnown = final.value !== undefined && final.value !== null && final.value !== '';
+          var dropdown;
+          if (!preKnown && !finalKnown) {
+            dropdown = 'the selection could not be read before or after the run, so it is recorded as unchanged';
+          } else if (!preKnown || !finalKnown) {
+            dropdown = 'the selection was readable only ' + (preKnown ? 'before' : 'after') +
+              ' the run (' + csshc.optionText(preKnown ? pre.value : final.value) + ')';
+          } else if (pre.value === final.value) {
+            dropdown = 'the dropdown ended on the same item, ' + csshc.optionText(final.value);
+          } else {
+            dropdown = 'the dropdown jumped from ' + csshc.optionText(pre.value) + ' to ' + csshc.optionText(final.value);
+          }
           var told = change === 0
             ? ', and the page was told nothing.'
             : (change === 1 ? ', and the page was told once.' : ', and the page was told ' + change + ' times.');
@@ -505,7 +514,10 @@
                 element: b.canaryElement || 'div.csshc-canary-raw',
                 rule: 'none — the test item has no AdGuard filter',
                 phase: 'B',
-                baseline: 'Setup run: the page removed the “Loading…” item, added A to D and chose C; putting the removed item back left A chosen. This step is the browser’s own behaviour and is not counted.',
+                baseline: 'Setup run: the page removed the “Loading…” item, added the other items and chose ' +
+                  csshc.optionText(a.pre && a.pre.value) + '; putting the removed item back left ' +
+                  csshc.optionText(a.after && a.after.value) +
+                  ' chosen. This step is the browser’s own behaviour and is not counted.',
                 detail: 'The test item was ' + (visible ? 'visible' : 'hidden') +
                   '. Before the run AdGuard had put something back ' + (raw.insertions || 0) +
                   ' time' + ((raw.insertions || 0) === 1 ? '' : 's') +
@@ -513,7 +525,7 @@
                   ' time' + ((b.canaryInsertions || 0) === 1 ? '' : 's') +
                   ' and the dropdown item ' + (b.selectExternal || 0) +
                   ' time' + ((b.selectExternal || 0) === 1 ? '' : 's') +
-                  '; the dropdown ended on “' + finalVal + '”.'
+                  '; ' + dropdown + '.'
               })
           };
         }

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AdGuard page-change lab — helper page</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/lab.css?v=15">
+<link rel="stylesheet" href="assets/lab.css?v=17">
 </head>
 <body class="frame-page">
 
@@ -225,7 +225,7 @@
     for (var i = 0; i < values.length; i++) {
       var option = document.createElement('option');
       option.value = values[i];
-      option.textContent = values[i].toUpperCase();
+      option.textContent = values[i];
       select.appendChild(option);
       options.push(option);
     }
