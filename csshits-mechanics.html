@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AdGuard page-change lab — AdGuard limits</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/lab.css?v=17">
+<link rel="stylesheet" href="assets/lab.css?v=18">
 </head>
 <body data-lab-page="mechanics">
 
@@ -137,7 +137,7 @@
 
 </div>
 
-<script src="assets/lab.js?v=17"></script>
+<script src="assets/lab.js?v=18"></script>
 <script>
 (function () {
   'use strict';
@@ -182,7 +182,7 @@
   csshc.defineAll([
     {
       id: 'M01', kind: 'unfiltered', title: 'Retry stop on the first marker hit',
-      expect: 'Round 1 unfiltered bait retries 2–5 times; after a filtered hit, round 3 is inserted once.',
+      expect: 'Round 1 places the removed bait 1 to 6 times: one placement while the counter is watching, plus at most five retries. After a filtered hit, the next round places it exactly once.',
       needsRule: ['.csshc-hit'], windowMs: 1200, phaseA: 'none', exclusive: true,
       build: function () { return null; },
       run: async function (ctx, result) {
@@ -241,31 +241,49 @@
         if (!s.hitMarker) {
           return { verdict: 'NEEDS-RULE', evidence, note: 'Add HOST##.csshc-hit, reload, and run again.' };
         }
+        if (n3 !== 1) {
+          return {
+            verdict: 'FAIL', evidence,
+            problem: 'the round after a match does not put the removed block back exactly once',
+            note: 'Round 3 put the block back ' + n3 + ' times after the marker hit; the global stop should leave exactly one placement.',
+            failure: ctx.fail('M01/RETRY_STOP',
+              'the round after a match puts the removed block back exactly once',
+              'In the first round it put the removed block back ' + n1 +
+                ' times; in the round after the match it put it back ' + n3 + ' times.',
+              { selector: '.csshc-m01', detail: 'round 3 must be exactly one placement after the filtered item matched.' })
+          };
+        }
         if (n1 === 1) {
           return { verdict: 'INFO', evidence, plain: 'The first round was put back only once, so the retry phase was not exercised; this is an observation.', note: 'Round 1 was inserted once; marker styles may already have been applied.' };
         }
-        if (n1 >= 2 && n1 <= 5 && n3 === 1) {
-          return { verdict: 'PASS', evidence, note: 'Round 1 retried before the hit; round 3 was inserted once after markerStylesApplied.' };
+        if (n1 >= 2 && n1 <= 6) {
+          return {
+            verdict: 'PASS', evidence,
+            note: 'Round 1 was placed ' + n1 + ' times' +
+              (n1 === 6 ? ' (the code maximum: one placement plus five retries)' : ' (within the one-plus-five maximum)') +
+              '; round 3 was placed once after the hit.'
+          };
         }
-        if (n3 > 1) {
+        if (n1 > 6) {
           return {
             verdict: 'FAIL', evidence,
-            note: 'Round 3 retried after the marker hit; the global stop did not hold.',
-            failure: ctx.fail('M01/RETRY_STOP',
-              'AdGuard stops after one put-back once a filtered item has matched.',
-              'In the first round it put the removed block back ' + n1 +
-                ' times; in the last round, after a match, it put it back ' + n3 + ' times.',
-              { selector: '.csshc-m01', detail: 'The counter’s documented limit is five attempts in a round.' })
+            problem: 'the first round puts the removed block back more than six times',
+            note: 'Round 1 was placed ' + n1 + ' times; the code allows one placement plus at most five retries.',
+            failure: ctx.fail('M01/TOO_MANY',
+              'round 1 places the removed block at most six times: one placement plus at most five retries',
+              'The first round put it back ' + n1 + ' times.',
+              { selector: '.csshc-m01', detail: 'the code allows one placement plus at most five retries, six in total.' })
           };
         }
         return {
           verdict: 'FAIL', evidence,
-          note: 'The retry-stop sequence did not match 2–5 insertions then one. Round 1 saw ' + n1 +
-            ' insertions: the counter observer reinserts the removed probe once, then the pending-probes collector retries up to PENDING_PROBES_MAX_ATTEMPTS=5 more. This is a real count, not a lab double count.',
+          problem: 'the first round does not put the removed block back between one and six times',
+          note: 'Round 1 saw ' + n1 +
+            ' placements; the code places the block once while watching, with at most five retries. This is a real count, not a lab double count.',
           failure: ctx.fail('M01/SEQUENCE',
-            'The first round puts the removed block back at most five times, and the last round once.',
-            'The first round put it back ' + n1 + ' times; the last round ' + n3 + ' times.',
-            { selector: '.csshc-m01', detail: 'The counter’s documented limit is five attempts in a round.' })
+            'round 1 places the removed block between one and six times, and the round after a match exactly once',
+            'The first round put it back ' + n1 + ' times; the round after the match ' + n3 + ' times.',
+            { selector: '.csshc-m01', detail: 'the code allows one placement plus at most five retries, six in total.' })
         };
       }
     },

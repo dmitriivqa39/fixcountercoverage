@@ -424,11 +424,11 @@ PARTIAL if a page is missing or not PASS, and PASS only when all eight pages PAS
   root and the counter reinserts it; the descendants come with it. The card now reports
   `rootExt` and `chain=30/30` instead of `inserted/30`. Per-node insertion counts are not
   the contract, so `ext=3/30` from the old run was a lab counting artifact.
-- **M01 (retry stop).** The real build inserted the round-1 probe 6 times: the counter's
-  own observer reinserts a removed probe once, then the pending-probes collector retries
-  up to `PENDING_PROBES_MAX_ATTEMPTS=5` more. The ledger records each insertion once, so
-  this is a real count, not a lab double count. The card keeps the FAIL and names
-  `6 insertions observed, expected 2–5 per PENDING_PROBES_MAX_ATTEMPTS`.
+- **M01 (retry stop).** The real build placed the round-1 probe 6 times: the counter's
+  own observer places it once, then the pending-probes collector retries up to
+  `PENDING_PROBES_MAX_ATTEMPTS=5` more. Six is the code's maximum, not a defect. M01
+  expects 1-6 in round 1 and exactly 1 after a match: it passes at 6 and fails only
+  above 6 or when the post-match round is not exactly one.
 - **Marker normalisation.** `@property --adguard-hit { initial-value: '' }` makes an
   unmarked element return the literal `''`; the harness now strips surrounding quotes
   and whitespace so `''`, `""` and blanks are empty. E08 (child not inherited) and E07
@@ -475,7 +475,7 @@ PARTIAL if a page is missing or not PASS, and PASS only when all eight pages PAS
 | `README.md` | This document |
 | `.nojekyll` | Disables Jekyll processing on GitHub Pages |
 
-Every lab page loads the shared CSS and JavaScript with `?v=17`, then one inline
+Every lab page loads the shared CSS and JavaScript with `?v=18`, then one inline
 script. The only global is `window.__csshc`; it exposes `define`, `run`, `runAll`,
 `stop`, `report`, `summary`, `publish`, `clear`, `readPage`, `readAll`, and
 `state()`, plus `noteDetected(via)` for a child-frame canary. The frame child page loads

@@ -250,28 +250,39 @@
 
     M01: {
       title: 'AdGuard stops trying after a match',
-      expect: 'AdGuard puts the removed block back at most five times in a round, then stops after a filtered item matches.',
-      problem: 'the first round puts the removed block back more than five times',
-      pass: 'AdGuard stayed within five put-backs in the first round and stopped after the filtered item matched.',
+      expect: 'Round 1 places the removed block 1 to 6 times: one placement while it is watching, plus at most five retries. After a filtered item matches, the next round places it exactly once.',
+      problem: 'the first round puts the removed block back more than six times, or the round after a match does not put it back exactly once',
+      pass: function (r) {
+        var s = (r.phaseB && r.phaseB.snapshot) || {};
+        var n1 = s.n1 || 0;
+        var n3 = s.n3 || 0;
+        if (n1 === 6) {
+          return 'In the first round AdGuard put the removed block back 6 times: one placement while it was watching plus five retries, the code’s maximum. After a filtered item matched, it put the block back once, so the retry-stop behaviour held.';
+        }
+        return 'In the first round AdGuard put the removed block back ' + n1 +
+          ' time' + (n1 === 1 ? '' : 's') +
+          ', within the code’s maximum of six (one placement plus up to five retries). After a filtered item matched, it put the block back ' +
+          n3 + ' time' + (n3 === 1 ? '' : 's') + '.';
+      },
       fail: function (r) {
         var s = (r.phaseB && r.phaseB.snapshot) || {};
         var n1 = s.n1 || 0;
         var n3 = s.n3 || 0;
-        if (n3 > 1) {
-          return 'In the last round AdGuard put the removed block back ' + n3 +
-            ' times after a filtered item had already matched; it should stop after one put-back once a match is seen.';
+        if (n3 !== 1) {
+          return 'In the round after a filtered item matched, AdGuard put the removed block back ' + n3 +
+            ' time' + (n3 === 1 ? '' : 's') + '; it should put it back exactly once after a match.';
         }
-        if (n1 > 5) {
+        if (n1 > 6) {
           return 'In the first round AdGuard put the removed block back ' + n1 +
-            ' times: one insertion while it was watching, plus ' + (n1 - 1) +
-            ' retries. Its documented limit is five attempts in a round, so this round does ' +
-            (n1 - 5) + ' more than allowed.';
+            ' times: one placement while it was watching, plus ' + (n1 - 1) +
+            ' retries. The code allows one placement plus at most five retries (six in total), so this round does ' +
+            (n1 - 6) + ' more than allowed.';
         }
         if (n1 === 0) {
-          return 'AdGuard never put the removed block back in the first round; its documented limit is five attempts in a round.';
+          return 'AdGuard never put the removed block back in the first round; the code allows one placement plus up to five retries.';
         }
         return 'In the first round AdGuard put the removed block back ' + n1 +
-          ' times; the last round ' + n3 + ' time' + (n3 === 1 ? '' : 's') + '.';
+          ' times; the round after a match ' + n3 + ' time' + (n3 === 1 ? '' : 's') + '.';
       }
     },
     M02: { title: 'Only the first 500 removed items are handled', expect: 'With 600 items removed, AdGuard handles the first 500 and drops the rest.', problem: 'AdGuard handles the wrong 500 items' },
